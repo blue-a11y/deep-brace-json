@@ -1,3 +1,5 @@
+import { isJsonContainer } from '../parse/exact-number';
+
 /** 解析结果不可变；弱引用缓存随旧数据回收，不跨文档保留字符串或 DOM。 */
 const lineCounts = new WeakMap<object, number>();
 
@@ -6,7 +8,7 @@ const childValues = (value: object): unknown[] =>
 
 /** 大纲行数：非空容器 = 开括号 + 子树 + 闭括号；叶子和空容器 = 1。 */
 export const getTreeLineCount = (value: unknown): number => {
-  if (!value || typeof value !== 'object') return 1;
+  if (!isJsonContainer(value)) return 1;
   const cached = lineCounts.get(value);
   if (cached !== undefined) return cached;
 
@@ -19,7 +21,7 @@ export const getTreeLineCount = (value: unknown): number => {
     if (!current.isExpanded) {
       stack.push({ value: current.value, isExpanded: true });
       for (const child of children) {
-        if (child && typeof child === 'object' && !lineCounts.has(child)) {
+        if (isJsonContainer(child) && !lineCounts.has(child)) {
           stack.push({ value: child, isExpanded: false });
         }
       }
@@ -27,7 +29,7 @@ export const getTreeLineCount = (value: unknown): number => {
     }
     let count = children.length === 0 ? 1 : 2;
     for (const child of children) {
-      count += child && typeof child === 'object' ? lineCounts.get(child)! : 1;
+      count += isJsonContainer(child) ? lineCounts.get(child)! : 1;
     }
     lineCounts.set(current.value, count);
   }

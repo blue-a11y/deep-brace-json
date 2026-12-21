@@ -11,6 +11,7 @@ import {
 import { Tooltip } from '@heroui/react';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import { useFocusable } from 'react-aria/useFocusable';
+import { getNumberText, isJsonContainer } from '../../lib/parse/exact-number';
 import { LARGE_VALUE_PREVIEW_LENGTH, TREE_PREVIEW_DEPTH } from '../../lib/parse/large-document';
 import { isStrictJson, pathKey, type NodePath } from '../../lib/parse/parse';
 import { getTreeLineCount } from '../../lib/tree/tree-metrics';
@@ -117,6 +118,14 @@ const LeafValue = ({
       </span>
     );
   }
+  const number = getNumberText(value);
+  if (number !== undefined) {
+    return (
+      <span className="tree-token-number break-all">
+        <HighlightedText text={number} ranges={getHighlightRanges(number, highlightOptions)} />
+      </span>
+    );
+  }
   switch (typeof value) {
     case 'string': {
       const stringValue = value as string;
@@ -168,15 +177,6 @@ const LeafValue = ({
         </Tip>
       );
     }
-    case 'number':
-      return (
-        <span className="tree-token-number">
-          <HighlightedText
-            text={String(value)}
-            ranges={getHighlightRanges(String(value), highlightOptions)}
-          />
-        </span>
-      );
     case 'boolean':
       return (
         <span className="tree-token-boolean">
@@ -440,7 +440,7 @@ export const TreeNode = ({
   onOpenPathMenu,
 }: TreeNodeProps): ReactNode => {
   const isArray = Array.isArray(value);
-  const isObject = !isArray && value !== null && typeof value === 'object';
+  const isObject = !isArray && isJsonContainer(value);
   const entries = getTreeEntries(value);
   const nodeKey = pathKey(path);
   const isSearchMatch = searchMatchKeys?.has(nodeKey) ?? false;

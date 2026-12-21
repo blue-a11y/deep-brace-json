@@ -4,6 +4,7 @@ import { LARGE_INPUT_LENGTH } from '../../lib/parse/large-document';
 import {
   collectFirstLevelContainerPaths,
   escapeText,
+  formatParsedInput,
   parseInput,
   unescapeText,
   type ParseResult,
@@ -80,7 +81,7 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
     parseTasks.set(id, task);
   };
 
-  const rewrite = (transform: (data: unknown) => string, successMessage: string) => {
+  const rewrite = (indent: number, successMessage: string) => {
     const tab = getActiveTab(get());
     cancelAutoParse(tab.id);
     const result = parseInput(tab.input);
@@ -89,9 +90,17 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
       notifyResult(result);
       return false;
     }
-    patchTab(tab.id, current =>
-      applyParseResult({ ...current, input: transform(result.data) }, result),
-    );
+    let input: string;
+    try {
+      input = formatParsedInput(tab.input, result, indent);
+    } catch (error) {
+      patchTab(tab.id, current => applyParseResult(current, result));
+      toast.danger('无法无损转换', {
+        description: error instanceof Error ? error.message : '已保留原文。',
+      });
+      return false;
+    }
+    patchTab(tab.id, current => applyParseResult({ ...current, input }, result));
     toast.success(successMessage);
     return true;
   };
@@ -235,8 +244,8 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
     },
 
     parse: (isQuiet = false) => parseTab(get().activeTabId, isQuiet),
-    format: () => rewrite(data => JSON.stringify(data, null, 2), '已格式化 · JSON5 → 标准 JSON'),
-    minify: () => rewrite(data => JSON.stringify(data), '已压缩为单行'),
+    format: () => rewrite(2, '已格式化 · JSON5 → 标准 JSON'),
+    minify: () => rewrite(0, '已压缩为单行'),
 
     escape: () => {
       rewriteInput(escapeText(getActiveTab(get()).input), '已转义 · 包成字符串字面量');

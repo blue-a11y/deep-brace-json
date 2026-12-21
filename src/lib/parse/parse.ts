@@ -1,4 +1,11 @@
 import JSON5 from 'json5';
+import {
+  formatStrictJson,
+  isExactNumber,
+  isJsonContainer,
+  preserveNumberTokens,
+  stringifyExact,
+} from './exact-number';
 
 type RootType = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
 
@@ -11,6 +18,7 @@ interface TreeStats {
 interface ParseOk {
   ok: true;
   data: unknown;
+  syntax?: 'json' | 'json5';
   stats: TreeStats;
   /** 解析失败后降级为纯文本字符串时为 true */
   isDegraded?: boolean;
@@ -27,6 +35,7 @@ export type ParseResult = ParseOk | ParseError;
 
 function rootTypeOf(value: unknown): RootType {
   if (value === null) return 'null';
+  if (isExactNumber(value)) return 'number';
   if (Array.isArray(value)) return 'array';
   switch (typeof value) {
     case 'object':
@@ -52,7 +61,7 @@ function statsOf(data: unknown): TreeStats {
     if (depth > maxDepth) maxDepth = depth;
     if (Array.isArray(value)) {
       for (const item of value) pending.push({ value: item, depth: depth + 1 });
-    } else if (value && typeof value === 'object') {
+    } else if (isJsonContainer(value)) {
       for (const item of Object.values(value)) pending.push({ value: item, depth: depth + 1 });
     }
   }
@@ -69,9 +78,6 @@ type JsonContainer = unknown[] | Record<string, unknown>;
 type ContainerParser = (value: string) => unknown;
 
 const FIRST_PRINTABLE_CHARACTER_CODE = 0x20;
-
-const isJsonContainer = (value: unknown): value is JsonContainer =>
-  value !== null && typeof value === 'object';
 
 const escapeControlCharacters = (text: string): string =>
   Array.from(text, character =>
@@ -136,12 +142,16 @@ export function parseInput(text: string): ParseResult {
   try {
     // 标准 JSON 使用原生快路径；JSON5 语法和错误定位仍由原解析器兜底。
     let data: unknown;
+    let syntax: 'json' | 'json5' = 'json';
     try {
       data = JSON.parse(text);
     } catch {
+      syntax = 'json5';
       data = JSON5.parse(text);
     }
-    return { ok: true, data, stats: statsOf(data) };
+    const isStrict = syntax === 'json';
+    data = preserveNumberTokens(text, data, isStrict ? JSON.parse : JSON5.parse, isStrict);
+    return { ok: true, data, syntax, stats: statsOf(data) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!intendsJson(text)) {
@@ -158,6 +168,9 @@ export function parseInput(text: string): ParseResult {
     };
   }
 }
+
+export const formatParsedInput = (text: string, result: ParseOk, indent: number): string =>
+  result.syntax === 'json' ? formatStrictJson(text, indent) : stringifyExact(result.data, indent);
 
 /** string value 只有能被原生 JSON 严格解析为对象或数组时才允许打开为新标签 */
 export const isStrictJson = (text: string): boolean => {

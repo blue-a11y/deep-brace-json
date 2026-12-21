@@ -1,10 +1,11 @@
+import { isJsonContainer } from '../parse/exact-number';
 import { TREE_PREVIEW_DEPTH } from '../parse/large-document';
 import { pathKey, type NodePath } from '../parse/parse';
 import { getTreeLineCount } from './tree-metrics';
 
 const entryCache = new WeakMap<object, [string | number, unknown][]>();
 export const getTreeEntries = (value: unknown): [string | number, unknown][] => {
-  if (!value || typeof value !== 'object') return [];
+  if (!isJsonContainer(value)) return [];
   const cached = entryCache.get(value);
   if (cached) return cached;
   const entries: [string | number, unknown][] = Array.isArray(value)

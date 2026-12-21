@@ -1,3 +1,4 @@
+import { getNumberText, isJsonContainer } from '../parse/exact-number';
 import type { TreeRow } from './tree-rows';
 
 export type MinimapTokenKind = 'key' | 'string' | 'number' | 'boolean' | 'null' | 'punctuation';
@@ -31,7 +32,7 @@ export const getMinimapTokens = (row: TreeRow, nextRow?: TreeRow): MinimapToken[
   if (tokens.length) tokens.push({ kind: 'punctuation', text: ': ' });
 
   const value = row.value;
-  if (value !== null && typeof value === 'object') {
+  if (isJsonContainer(value)) {
     const isArray = Array.isArray(value);
     const opening = isArray ? '[' : '{';
     const closing = isArray ? ']' : '}';
@@ -42,18 +43,22 @@ export const getMinimapTokens = (row: TreeRow, nextRow?: TreeRow): MinimapToken[
       text: !hasChildren ? `${opening}${closing}` : isExpanded ? opening : `${opening}…${closing}`,
     });
   } else {
+    const number = getNumberText(value);
     tokens.push({
       kind:
         value === null
           ? 'null'
           : typeof value === 'string'
             ? 'string'
-            : typeof value === 'number'
+            : number !== undefined
               ? 'number'
               : typeof value === 'boolean'
                 ? 'boolean'
                 : 'punctuation',
-      text: typeof value === 'string' ? quotePreview(value) : String(value),
+      text:
+        typeof value === 'string'
+          ? quotePreview(value)
+          : (number?.slice(0, TEXT_PREVIEW_LENGTH) ?? String(value)),
     });
   }
   if (row.hasTrailingComma) tokens.push({ kind: 'punctuation', text: ',' });

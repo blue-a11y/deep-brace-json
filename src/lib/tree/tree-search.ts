@@ -1,3 +1,4 @@
+import { getNumberText } from '../parse/exact-number';
 import { toJsonPath, toJsonPointer } from '../parse/json-path';
 import { pathKey, type NodePath } from '../parse/parse';
 import { getTreeEntries } from './tree-rows';
@@ -59,8 +60,8 @@ export const findTextMatchRanges = (
 const toSearchableValue = (value: unknown): string => {
   if (value === null) return 'null';
   if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return '';
+  if (typeof value === 'boolean') return String(value);
+  return getNumberText(value) ?? '';
 };
 
 /** 为完整解析结果构建与折叠、虚拟挂载无关的轻量搜索索引。 */
