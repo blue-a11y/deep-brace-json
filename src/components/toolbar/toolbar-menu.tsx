@@ -1,11 +1,10 @@
 import type { Key } from 'react';
 import { Dropdown, Header, useOverlayState } from '@heroui/react';
-import { AlignLeft, Check, Keyboard, Menu, Moon, Palette, Settings, Sun } from 'lucide-react';
+import { AlignLeft, Check, Keyboard, Menu, Moon, Palette, Sun } from 'lucide-react';
 import { INDENT_OPTIONS, type IndentSize } from '../../lib/parse/indent';
 import { isSampleId, SAMPLE_OPTIONS } from '../../lib/parse/sample';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
 import { useStore } from '../../store/use-store';
-import { AppSettings } from '../settings/app-settings';
 import { ThemeSettings } from '../settings/theme-settings';
 import { GithubMark } from '../shared/github-mark';
 import { ShortcutHelp } from '../shortcuts/shortcut-help';
@@ -27,12 +26,10 @@ export const ToolbarMenu = ({ actionVisibility }: ToolbarMenuProps) => {
   const handleIndentSizeChange = useStore(state => state.setIndentSize);
   const appearanceOverlayState = useOverlayState();
   const shortcutOverlayState = useOverlayState();
-  const settingsOverlayState = useOverlayState();
 
   const handleMenuAction = (key: Key) => {
     if (isSampleId(key)) handleLoadSample(key);
     if (key === 'shortcuts') shortcutOverlayState.open();
-    if (key === 'settings') settingsOverlayState.open();
     if (key === 'appearance') appearanceOverlayState.open();
     if (key === 'page-theme') handleToggleTheme();
     if (key === 'github') {
@@ -128,19 +125,7 @@ export const ToolbarMenu = ({ actionVisibility }: ToolbarMenuProps) => {
                 <ShortcutKbd shortcut="openShortcuts" className="ml-auto text-xs" variant="light" />
               </Dropdown.Item>
             )}
-            {!actionVisibility.shouldShowSettings && (
-              <Dropdown.Item
-                id="settings"
-                textValue="设置"
-                aria-label="设置"
-                aria-keyshortcuts={getAriaShortcut('openSettings')}
-                ref={getShortcutRef('openSettings')}
-              >
-                <Settings size={16} />
-                <span>设置</span>
-                <ShortcutKbd shortcut="openSettings" className="ml-auto text-xs" variant="light" />
-              </Dropdown.Item>
-            )}
+
             {!actionVisibility.shouldShowTheme && (
               <Dropdown.Item
                 id="page-theme"
@@ -166,9 +151,6 @@ export const ToolbarMenu = ({ actionVisibility }: ToolbarMenuProps) => {
 
       {!actionVisibility.shouldShowShortcuts && (
         <ShortcutHelp overlayState={shortcutOverlayState} shouldHideTrigger />
-      )}
-      {!actionVisibility.shouldShowSettings && (
-        <AppSettings overlayState={settingsOverlayState} shouldHideTrigger />
       )}
       {!actionVisibility.shouldShowAppearance && (
         <ThemeSettings overlayState={appearanceOverlayState} shouldHideTrigger />

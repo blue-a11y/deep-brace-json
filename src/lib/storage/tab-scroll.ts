@@ -1,11 +1,9 @@
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
+import type { ParseResult } from '../parse/parse';
 import {
-  clearIndexedDbStore,
+  enqueueWorkspaceWrite,
   getAllIndexedDbEntries,
   INDEXED_DB_STORES,
-  putIndexedDbEntries,
-  reportIndexedDbFailure,
-  type IndexedDbEntry,
 } from './indexed-db-storage';
 
 type TabScrollArea = 'editor' | 'tree';
@@ -19,14 +17,18 @@ export type ScrollAnchor = {
 
 type ScrollPosition = {
   left: number;
+  scrollWidth?: number;
   isPinnedToBottom: boolean;
   isPinnedToRight: boolean;
   top: number;
   anchor?: ScrollAnchor;
 };
 
-type TabScrollValue = ScrollPosition & {
-  version: number;
+type ScrollTab = {
+  id: string;
+  input: string;
+  isDirty: boolean;
+  result: ParseResult | null;
 };
 
 type ScrollAdapter = {
@@ -89,6 +91,10 @@ const restorePosition = (value: unknown): ScrollPosition | undefined => {
     isFiniteNumber(position.top)
     ? {
         left: position.left,
+        scrollWidth:
+          isFiniteNumber(position.scrollWidth) && position.scrollWidth > position.left
+            ? position.scrollWidth
+            : undefined,
         isPinnedToBottom,
         isPinnedToRight,
         top: position.top,
@@ -99,32 +105,35 @@ const restorePosition = (value: unknown): ScrollPosition | undefined => {
 
 const scrollPositions = new Map<string, ScrollPosition>();
 const pendingScrollKeys = new Set<string>();
+const activeScrollElements = new Map<TabScrollArea, ActiveScrollElement>();
+let allowedKeys = new Set<string>();
+let shouldReplaceScroll = false;
+let persistTimer: number | null = null;
 
 const getScrollKey = (tabId: string, area: TabScrollArea) => `${tabId}:${area}`;
 
-export const getSavedTreeScrollPosition = (
-  tabId: string,
-): Readonly<Pick<ScrollPosition, 'top' | 'isPinnedToBottom' | 'anchor'>> | undefined =>
+export const getSavedTreeScrollPosition = (tabId: string): Readonly<ScrollPosition> | undefined =>
   scrollPositions.get(getScrollKey(tabId, 'tree'));
 
-const rememberScrollPosition = (tabId: string, area: TabScrollArea, position: ScrollPosition) => {
+// 被动恢复、重新测量和卸载只更新本页快照，避免用旧视口覆盖其它页面的滚动记录。
+const rememberScrollPosition = (
+  tabId: string,
+  area: TabScrollArea,
+  position: ScrollPosition,
+  shouldPersist = false,
+) => {
   const key = getScrollKey(tabId, area);
+  if (!allowedKeys.has(key)) return;
   scrollPositions.set(key, position);
-  pendingScrollKeys.add(key);
+  if (shouldPersist) {
+    pendingScrollKeys.add(key);
+    scheduleScrollPersistence();
+  }
 };
 
-const createScrollEntry = (
-  key: string,
-  position: ScrollPosition,
-): IndexedDbEntry<TabScrollValue> => {
+const toStorageKey = (key: string) => {
   const separatorIndex = key.lastIndexOf(':');
-  return {
-    key: [key.slice(0, separatorIndex), key.slice(separatorIndex + 1)],
-    value: {
-      version: SCROLL_STORAGE_VERSION,
-      ...position,
-    },
-  };
+  return [key.slice(0, separatorIndex), key.slice(separatorIndex + 1)];
 };
 
 const parseScrollEntryKey = (key: IDBValidKey): { tabId: string; area: TabScrollArea } | null => {
@@ -135,56 +144,109 @@ const parseScrollEntryKey = (key: IDBValidKey): { tabId: string; area: TabScroll
     : null;
 };
 
-export const hydrateTabScrollStorage = async () => {
-  const entries = await getAllIndexedDbEntries<TabScrollValue>(INDEXED_DB_STORES.tabScroll);
-  for (const { key, value } of entries) {
-    const parsedKey = parseScrollEntryKey(key);
-    if (!parsedKey || value.version !== SCROLL_STORAGE_VERSION) continue;
-    const position = restorePosition(value);
-    if (position) {
-      scrollPositions.set(getScrollKey(parsedKey.tabId, parsedKey.area), position);
+// Zustand 的同步订阅先于 persist.setItem 执行。旧树在自动解析期间仍可见，但不能再写旧路径。
+export const syncScrollTabs = (tabs: ScrollTab[], previous: ScrollTab[] = []) => {
+  const next = new Set<string>();
+  const oldTabs = new Map(previous.map(tab => [tab.id, tab]));
+  const invalidate = (id: string, area: TabScrollArea) => {
+    const key = getScrollKey(id, area);
+    scrollPositions.delete(key);
+    pendingScrollKeys.add(key);
+    const active = activeScrollElements.get(area);
+    if (area === 'tree' && active?.tabId === id) active.isFrozen = true;
+  };
+  for (const tab of tabs) {
+    const prior = oldTabs.get(tab.id);
+    oldTabs.delete(tab.id);
+    const hasContent = tab.input.trim().length > 0;
+    if (hasContent) next.add(getScrollKey(tab.id, 'editor'));
+    if (hasContent && !tab.isDirty && tab.result?.ok !== false)
+      next.add(getScrollKey(tab.id, 'tree'));
+    if (!prior || shouldReplaceScroll) continue;
+    if (prior.input !== tab.input || (tab.result?.ok === false && tab.result !== prior.result)) {
+      invalidate(tab.id, 'tree');
+      if (!hasContent) invalidate(tab.id, 'editor');
     }
+  }
+  if (!shouldReplaceScroll) {
+    for (const id of oldTabs.keys()) {
+      invalidate(id, 'editor');
+      invalidate(id, 'tree');
+    }
+  }
+  allowedKeys = next;
+};
+
+export const hydrateTabScrollStorage = async () => {
+  const entries = await getAllIndexedDbEntries<unknown>(INDEXED_DB_STORES.tabScroll);
+  const obsolete: IDBValidKey[] = [];
+  for (const { key, value } of entries) {
+    const parsed = parseScrollEntryKey(key);
+    const memoryKey = parsed && getScrollKey(parsed.tabId, parsed.area);
+    const position =
+      value &&
+      typeof value === 'object' &&
+      'version' in value &&
+      value.version === SCROLL_STORAGE_VERSION
+        ? restorePosition(value)
+        : undefined;
+    if (memoryKey && allowedKeys.has(memoryKey) && position) {
+      scrollPositions.set(memoryKey, position);
+    } else {
+      obsolete.push(key);
+    }
+  }
+  if (obsolete.length) {
+    await enqueueWorkspaceWrite(transaction => {
+      const store = transaction.objectStore(INDEXED_DB_STORES.tabScroll);
+      for (const key of obsolete) store.delete(key);
+    });
   }
 };
 
-const activeScrollElements = new Map<TabScrollArea, ActiveScrollElement>();
-let persistTimer: number | null = null;
-let persistenceQueue = Promise.resolve();
-
-const persistScrollPositions = () => {
-  if (typeof window === 'undefined') return persistenceQueue;
+// 在排队时固定本批值。关闭 / 清空的删除与正文同事务提交，重置 / 撤销则整表替换。
+export const takeScrollChanges = () => {
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   persistTimer = null;
-  const keys = [...pendingScrollKeys];
+  const replace = shouldReplaceScroll;
+  shouldReplaceScroll = false;
+  const changes = [...pendingScrollKeys].map(key => ({
+    key: toStorageKey(key),
+    position: scrollPositions.get(key),
+  }));
   pendingScrollKeys.clear();
-  const entries = keys.flatMap(key => {
-    const position = scrollPositions.get(key);
-    return position ? [createScrollEntry(key, position)] : [];
-  });
-  persistenceQueue = persistenceQueue
-    .then(() => putIndexedDbEntries(INDEXED_DB_STORES.tabScroll, entries))
-    .catch(error => {
-      for (const key of keys) pendingScrollKeys.add(key);
-      reportIndexedDbFailure(error);
-    });
-  return persistenceQueue;
+  if (!replace && !changes.length) return null;
+  const write = (transaction: IDBTransaction) => {
+    const store = transaction.objectStore(INDEXED_DB_STORES.tabScroll);
+    if (replace) store.clear();
+    for (const { key, position } of changes) {
+      if (position) store.put({ version: SCROLL_STORAGE_VERSION, ...position }, key);
+      else store.delete(key);
+    }
+  };
+  return { write, replace };
+};
+
+const persistScrollPositions = () => {
+  const changes = takeScrollChanges();
+  if (changes) void enqueueWorkspaceWrite(changes.write);
 };
 
 const scheduleScrollPersistence = () => {
   if (typeof window === 'undefined') return;
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   persistTimer = window.setTimeout(() => {
-    void persistScrollPositions();
+    persistScrollPositions();
   }, PERSIST_DELAY);
 };
 
 if (typeof window !== 'undefined') {
   const handlePageHide = () => {
-    void persistScrollPositions();
+    persistScrollPositions();
   };
   window.addEventListener('pagehide', handlePageHide);
   import.meta.hot?.dispose(() => {
-    void persistScrollPositions();
+    persistScrollPositions();
     window.removeEventListener('pagehide', handlePageHide);
   });
 }
@@ -203,6 +265,7 @@ const readPosition = (adapter: ScrollAdapter): ScrollPosition => {
   const maximumTop = getMaximumTop(element);
   return {
     left: element.scrollLeft,
+    scrollWidth: element.scrollLeft > 0 ? element.scrollWidth : undefined,
     isPinnedToBottom:
       maximumTop > EDGE_THRESHOLD && maximumTop - element.scrollTop <= EDGE_THRESHOLD,
     isPinnedToRight:
@@ -247,12 +310,12 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
   };
   activeScrollElements.set(area, active);
 
-  const finishRestore = () => {
+  const finishRestore = (shouldPersist: boolean) => {
     isRestoring = false;
     restoreFrame = null;
+    if (active.isFrozen) return;
     active.latest = readPosition(adapter);
-    rememberScrollPosition(tabId, area, active.latest);
-    scheduleScrollPersistence();
+    rememberScrollPosition(tabId, area, active.latest, shouldPersist);
   };
 
   const interruptRestore = () => {
@@ -284,7 +347,7 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
     }
   };
 
-  const startRestore = (position: ScrollPosition) => {
+  const startRestore = (position: ScrollPosition, shouldPersist = false) => {
     if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame);
     isRestoring = true;
     active.latest = position;
@@ -309,7 +372,7 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
         stableFrames >= REQUIRED_STABLE_FRAMES ||
         performance.now() - startedAt >= (adapter.restoreTimeoutMs ?? MAX_RESTORE_DURATION)
       ) {
-        finishRestore();
+        finishRestore(shouldPersist);
         return;
       }
       restoreFrame = window.requestAnimationFrame(restoreWhenReady);
@@ -318,13 +381,18 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
     restoreWhenReady();
   };
 
-  const save = () => {
+  const save = (shouldPersist = false) => {
     if (isRestoring || active.isFrozen) return;
+    // 跨断点重挂载和浏览器自动回收滚动位置都可能先于 ResizeObserver。
+    // 保留上一个稳定视口的快照，让新布局按实际尺寸恢复。
+    const { element } = adapter;
+    if (element.clientWidth !== viewportWidth || element.clientHeight !== viewportHeight) return;
     active.latest = readPosition(adapter);
-    rememberScrollPosition(tabId, area, active.latest);
-    scheduleScrollPersistence();
+    rememberScrollPosition(tabId, area, active.latest, shouldPersist);
     isUserInteractionPending = false;
   };
+
+  const handleScroll = () => save(true);
 
   const resizeObserver = new ResizeObserver(() => {
     const nextWidth = adapter.element.clientWidth;
@@ -338,7 +406,7 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
   });
 
   if (saved) startRestore(saved);
-  adapter.element.addEventListener('scroll', save, { passive: true });
+  adapter.element.addEventListener('scroll', handleScroll, { passive: true });
   adapter.element.addEventListener('wheel', interruptRestore, { passive: true });
   adapter.element.addEventListener('touchstart', interruptRestore, { passive: true });
   adapter.element.addEventListener('pointerdown', handlePointerDown);
@@ -346,16 +414,13 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
   resizeObserver.observe(adapter.element);
 
   const dispose = () => {
-    if (!isRestoring && !active.isFrozen) {
-      rememberScrollPosition(tabId, area, readPosition(adapter));
-      scheduleScrollPersistence();
-    }
+    save();
     if (activeScrollElements.get(area)?.adapter.element === adapter.element) {
       activeScrollElements.delete(area);
     }
     if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame);
     resizeObserver.disconnect();
-    adapter.element.removeEventListener('scroll', save);
+    adapter.element.removeEventListener('scroll', handleScroll);
     adapter.element.removeEventListener('wheel', interruptRestore);
     adapter.element.removeEventListener('touchstart', interruptRestore);
     adapter.element.removeEventListener('pointerdown', handlePointerDown);
@@ -368,12 +433,15 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
       if (isRestoring) interruptRestore();
     },
     scrollToEdge: (edge: 'start' | 'end') =>
-      startRestore({
-        ...readPosition(adapter),
-        top: edge === 'end' ? getMaximumTop(adapter.element) : 0,
-        isPinnedToBottom: edge === 'end',
-        anchor: undefined,
-      }),
+      startRestore(
+        {
+          ...readPosition(adapter),
+          top: edge === 'end' ? getMaximumTop(adapter.element) : 0,
+          isPinnedToBottom: edge === 'end',
+          anchor: undefined,
+        },
+        true,
+      ),
     refresh: () => {
       if (!active.isFrozen) startRestore(active.latest);
     },
@@ -382,45 +450,57 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
 
 export const captureActiveTabScrollPositions = () => {
   for (const [area, active] of activeScrollElements) {
-    // 测量恢复期间捕获目标锚点，不把暂时的估计布局当成用户的新位置。
+    if (active.isFrozen) continue;
     if (!active.isRestoring()) active.latest = readPosition(active.adapter);
     active.isFrozen = true;
     rememberScrollPosition(active.tabId, area, active.latest);
-  }
-  return persistScrollPositions();
-};
-
-/** 重置时清空内存与 IndexedDB 中的全部滚动记忆。 */
-export const clearTabScrollPositions = async () => {
-  if (persistTimer !== null && typeof window !== 'undefined') {
-    window.clearTimeout(persistTimer);
-  }
-  persistTimer = null;
-  scrollPositions.clear();
-  pendingScrollKeys.clear();
-  await persistenceQueue;
-  try {
-    await clearIndexedDbStore(INDEXED_DB_STORES.tabScroll);
-  } catch (error) {
-    reportIndexedDbFailure(error);
   }
 };
 
 export type TabScrollSnapshot = ReadonlyMap<string, ScrollPosition>;
 
-/** 重置前拍快照，撤销时据此恢复各标签页滚动位置。 */
-export const captureTabScrollSnapshot = (): TabScrollSnapshot => new Map(scrollPositions);
+export const captureTabScrollSnapshot = (ids?: Set<string>): TabScrollSnapshot => {
+  if (!ids) return new Map(scrollPositions);
+  const snapshot = new Map<string, ScrollPosition>();
+  for (const id of ids) {
+    for (const area of ['editor', 'tree'] as const) {
+      const key = getScrollKey(id, area);
+      const position = scrollPositions.get(key);
+      if (position) snapshot.set(key, position);
+    }
+  }
+  return snapshot;
+};
 
 export const restoreTabScrollSnapshot = (snapshot: TabScrollSnapshot) => {
   for (const [key, position] of snapshot) {
     scrollPositions.set(key, position);
     pendingScrollKeys.add(key);
   }
-  return persistScrollPositions();
 };
 
-export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) =>
-  bindScrollPosition(tabId, 'editor', {
+export const replaceTabScrollPositions = (snapshot?: TabScrollSnapshot) => {
+  scrollPositions.clear();
+  pendingScrollKeys.clear();
+  shouldReplaceScroll = true;
+  if (snapshot) restoreTabScrollSnapshot(snapshot);
+};
+
+export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) => {
+  const saved = scrollPositions.get(getScrollKey(tabId, 'editor'));
+  if (saved && saved.top > 0 && saved.anchor?.kind === 'editor') {
+    const end = view.state.doc.length;
+    const target = saved.isPinnedToBottom ? end : clamp(saved.anchor.value, 0, end);
+    view.dispatch({
+      effects: EditorView.scrollIntoView(target, {
+        y: saved.isPinnedToBottom ? 'end' : 'start',
+        yMargin: 0,
+      }),
+    });
+    // 读取布局以完成 CodeMirror 的首轮定位和测量，避免按估算行高写入滚动位置。
+    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+  }
+  return bindScrollPosition(tabId, 'editor', {
     element: view.scrollDOM,
     readAnchor: () => {
       const line = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
@@ -435,6 +515,7 @@ export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) =>
         ? view.lineBlockAt(clamp(anchor.value, 0, view.state.doc.length)).top
         : null,
   });
+};
 
 const getTreeLines = (element: HTMLElement) =>
   Array.from(element.querySelectorAll<HTMLElement>(TREE_LINE_SELECTOR));

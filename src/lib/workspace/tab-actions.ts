@@ -1,15 +1,23 @@
 import { flushSync } from 'react-dom';
-import type { JsonTabRestoreTarget } from '../../store/types';
+import type { JsonTab, JsonTabRestoreTarget } from '../../store/types';
 import { useStore } from '../../store/use-store';
+import {
+  captureActiveTabScrollPositions,
+  captureTabScrollSnapshot,
+  restoreTabScrollSnapshot,
+} from '../storage/tab-scroll';
 import { toast } from './toast';
+import { dispatchWorkspaceCommand } from './workspace-commands';
 
-export const getTabDisplayTitle = (index: number) => `Brace ${index + 1}`;
+export const getTabDisplayTitle = (tab: JsonTab, index: number) =>
+  tab.hasCustomTitle ? tab.title : `JSON ${index + 1}`;
 
 export type TabCloseMenuAction = 'close' | 'close-left' | 'close-right' | 'close-others';
 
+// 新建时保留提示，但不让页面级 View Transition 截图覆盖标签栏的滑动动画。
 export const openNewTab = () => {
   useStore.getState().openTab();
-  toast.info('已新建标签');
+  toast.info('已新建标签', { shouldAnimate: false });
 };
 
 export type TabInsertDirection = 'left' | 'right';
@@ -19,7 +27,7 @@ export const openTabRelative = (tabId: string, direction: TabInsertDirection) =>
   const index = useStore.getState().tabs.findIndex(tab => tab.id === tabId);
   if (index < 0) return false;
   useStore.getState().openTab('', undefined, direction === 'left' ? index : index + 1);
-  toast.info('已新建标签');
+  toast.info('已新建标签', { shouldAnimate: false });
   return true;
 };
 
@@ -30,7 +38,7 @@ const getRestoreTarget = (tabIds: string[], index: number): JsonTabRestoreTarget
 });
 
 const closeTabsWithUndo = (tabIds: string[], successMessage: string) => {
-  const { tabs, activeTabId, closeTabs } = useStore.getState();
+  const { tabs, activeTabId, closeTabs, resetEpoch } = useStore.getState();
   const idsToClose = new Set(tabIds);
   const originalTabIds = tabs.map(tab => tab.id);
   const closedTabs = tabs.flatMap((tab, index) =>
@@ -38,22 +46,21 @@ const closeTabsWithUndo = (tabIds: string[], successMessage: string) => {
   );
   if (closedTabs.length === 0 || closedTabs.length >= tabs.length) return false;
 
+  if (idsToClose.has(activeTabId)) captureActiveTabScrollPositions();
+  const scroll = captureTabScrollSnapshot(idsToClose);
   flushSync(() => closeTabs(closedTabs.map(({ tab }) => tab.id)));
   let toastKey = '';
   const handleUndo = () => {
+    if (useStore.getState().resetEpoch !== resetEpoch) return;
     flushSync(() => {
-      for (const { tab, target } of closedTabs) {
-        // 不逐项切换活动标签,避免最终标签未变时留下无法解除的滚动冻结。
-        useStore.getState().restoreTab(tab, target, false);
-      }
-      const restoredState = useStore.getState();
-      if (restoredState.tabs.some(tab => tab.id === activeTabId)) {
-        restoredState.setActiveTab(activeTabId);
-      }
+      restoreTabScrollSnapshot(scroll);
+      useStore.getState().restoreTabs(closedTabs, activeTabId);
     });
+    dispatchWorkspaceCommand('focusActiveTab');
     toast.close(toastKey);
   };
   toastKey = toast(successMessage, {
+    shouldAnimate: false,
     actionProps: {
       children: '撤销',
       className: 'tab-close-toast-action h-7 rounded-lg px-3 text-xs',
@@ -69,7 +76,7 @@ export const closeTabWithUndo = (tabId: string) => {
   const tabs = useStore.getState().tabs;
   const index = tabs.findIndex(tab => tab.id === tabId);
   if (index < 0) return false;
-  return closeTabsWithUndo([tabId], `已关闭 ${getTabDisplayTitle(index)}`);
+  return closeTabsWithUndo([tabId], `已关闭 ${getTabDisplayTitle(tabs[index], index)}`);
 };
 
 export const handleTabCloseMenuAction = (tabId: string, action: TabCloseMenuAction) => {

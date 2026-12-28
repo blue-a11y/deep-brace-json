@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -7,22 +8,23 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
-  type RefObject,
+  type RefCallback,
 } from 'react';
 import { Button, Dropdown, Popover, Tabs } from '@heroui/react';
 import {
   BetweenHorizontalEnd,
   BetweenHorizontalStart,
   Braces,
+  ChevronsDown,
   ChevronsLeft,
   ChevronsRight,
+  ChevronsUp,
   CircleX,
   Pencil,
   Plus,
   X,
 } from 'lucide-react';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
-import { isTabGuideDismissed } from '../../lib/storage/storage';
 import {
   closeTabWithUndo,
   getTabDisplayTitle,
@@ -33,15 +35,16 @@ import {
 } from '../../lib/workspace/tab-actions';
 import { useWorkspaceCommand } from '../../lib/workspace/use-workspace-command';
 import { useStore, type JsonTab } from '../../store/use-store';
-import { Tip } from '../shared/tip';
-import { ShortcutHint, ShortcutKbd } from '../shortcuts/shortcut-hint';
-import { TabOnboardingGuide } from './tab-onboarding-guide';
+import { TruncatedText } from '../shared/truncated-text';
+import { ShortcutKbd } from '../shortcuts/shortcut-hint';
+import { useTabListMotion } from './use-tab-list-motion';
 
 type JsonTabItemProps = {
   tab: JsonTab;
   index: number;
   isCloseDisabled: boolean;
-  tabRef?: RefObject<HTMLDivElement | null>;
+  isIndicatorSelected: boolean;
+  tabRef?: RefCallback<HTMLDivElement>;
   onClose: (tab: JsonTab, index: number) => void;
   onOpenContextMenu: (tab: JsonTab, x: number, y: number) => void;
 };
@@ -50,13 +53,13 @@ const JsonTabItem = ({
   tab,
   index,
   isCloseDisabled,
+  isIndicatorSelected,
   tabRef,
   onClose,
   onOpenContextMenu,
 }: JsonTabItemProps) => {
-  const { getAriaShortcut, getShortcutLabel, getShortcutRef } = useShortcutLabels();
-  const displayTitle = getTabDisplayTitle(index);
-  const visibleTitle = tab.hasCustomTitle ? tab.title : displayTitle;
+  const { getAriaShortcut, getShortcutRef } = useShortcutLabels();
+  const displayTitle = getTabDisplayTitle(tab, index);
   const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     event.stopPropagation();
   };
@@ -73,13 +76,13 @@ const JsonTabItem = ({
     <Tabs.Tab
       ref={tabRef}
       id={tab.id}
-      aria-label={`${displayTitle}，${tab.title}`}
-      className="group gap-1"
+      aria-label={displayTitle}
+      className="h-7 w-auto flex-none scroll-mx-10 gap-1 rounded-lg pr-1 pl-2.5 text-foreground/65 only:pr-2.5 hover:bg-foreground/5 hover:opacity-100 data-[selected=true]:bg-transparent data-[selected=true]:text-blue-700 dark:data-[selected=true]:text-blue-300"
       onContextMenu={handleContextMenu}
     >
-      <span title={tab.title} className="flex min-w-0 items-center gap-1 overflow-hidden">
-        <Braces size={14} className="shrink-0" />
-        <span className="max-w-32 min-w-0 truncate text-sm">{visibleTitle}</span>
+      <span data-tab-label className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+        <Braces size={12} className="shrink-0" />
+        <TruncatedText className="max-w-32 min-w-0 text-[13px]">{displayTitle}</TruncatedText>
       </span>
       <button
         type="button"
@@ -87,14 +90,16 @@ const JsonTabItem = ({
         aria-keyshortcuts={getAriaShortcut('closeTab')}
         ref={getShortcutRef('closeTab')}
         disabled={isCloseDisabled}
-        title={`关闭 ${displayTitle} · ${getShortcutLabel('closeTab')}`}
-        className="grid size-6 shrink-0 place-items-center rounded-full text-foreground/45 outline-none transition-colors hover:bg-foreground/10 hover:text-foreground disabled:cursor-default disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-foreground/45"
+        className="grid size-6 shrink-0 place-items-center rounded-full text-foreground/55 transition-[color,background-color,opacity] hover:bg-foreground/10 hover:text-foreground disabled:hidden motion-reduce:transition-none"
         onPointerDown={handlePointerDown}
         onClick={handleClose}
       >
         <X size={12} />
       </button>
-      <Tabs.Indicator />
+      <Tabs.Indicator
+        isSelected={isIndicatorSelected}
+        className="rounded-[inherit] bg-accent/10 shadow-none dark:bg-accent/20"
+      />
     </Tabs.Tab>
   );
 };
@@ -110,9 +115,13 @@ type TabRenamePopoverState = TabContextMenuState;
 export const JsonTabs = () => {
   const { getAriaShortcut, getShortcutRef } = useShortcutLabels();
   const tabs = useStore(state => state.tabs);
+  const { listRef, addRef, revealTab, handleAddPressChange } = useTabListMotion(tabs.length);
   const activeTabId = useStore(state => state.activeTabId);
   const setActiveTab = useStore(state => state.setActiveTab);
   const renameTab = useStore(state => state.renameTab);
+  const isFocusMode = useStore(state => state.isFocusMode);
+  const handleToggleFocusMode = useStore(state => state.toggleFocusMode);
+  const toolbarLabel = isFocusMode ? '展开工具栏' : '收起工具栏';
   const handleSelectionChange = (key: Key) => setActiveTab(String(key));
   const handleCloseTab = (tab: JsonTab) => closeTabWithUndo(tab.id);
   const handleNewTab = () => openNewTab();
@@ -122,16 +131,31 @@ export const JsonTabs = () => {
   const [renameDraft, setRenameDraft] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
   const activeTabRef = useRef<HTMLDivElement>(null);
-  const returnFocusFrameRef = useRef(0);
+  const [indicatorTabId, setIndicatorTabId] = useState(activeTabId);
+  // 当前标签挂载或切换时，确保它在横向滚动区域内可见。
+  const handleActiveTabRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      activeTabRef.current = element;
+      if (!element) return;
+      // 快捷键切换时只跟随标签内的焦点，保留编辑器和其它控件的焦点行为。
+      const focusedTab = document.activeElement?.closest('[role="tab"]');
+      if (focusedTab && focusedTab !== element && listRef.current?.contains(focusedTab)) {
+        element.focus({ preventScroll: true });
+      }
+      revealTab(element);
+      // 新标签进入集合后再交接指示器，保留旧标签的动画起点。
+      setIndicatorTabId(activeTabId);
+    },
+    [activeTabId, listRef, revealTab],
+  );
+  useWorkspaceCommand('focusActiveTab', () => activeTabRef.current?.focus({ preventScroll: true }));
   const renameReturnFocusFrameRef = useRef(0);
-  const [isTabGuideVisible, setIsTabGuideVisible] = useState(() => !isTabGuideDismissed());
   const handleStartRename = (target: TabRenamePopoverState) => {
     const tabIndex = tabs.findIndex(tab => tab.id === target.tabId);
     const tab = tabs[tabIndex];
     if (!tab) return;
-    setIsTabGuideVisible(false);
     setRenamePopover(target);
-    setRenameDraft(tab.hasCustomTitle ? tab.title : getTabDisplayTitle(tabIndex));
+    setRenameDraft(getTabDisplayTitle(tab, tabIndex));
   };
   useWorkspaceCommand('renameTab', () => {
     const bounds = activeTabRef.current?.getBoundingClientRect();
@@ -153,7 +177,6 @@ export const JsonTabs = () => {
 
   useEffect(
     () => () => {
-      cancelAnimationFrame(returnFocusFrameRef.current);
       cancelAnimationFrame(renameReturnFocusFrameRef.current);
     },
     [],
@@ -172,13 +195,7 @@ export const JsonTabs = () => {
     return () => document.removeEventListener('contextmenu', handleDocumentContextMenu, true);
   }, [contextMenu]);
 
-  const handleCloseTabGuide = () => {
-    setIsTabGuideVisible(false);
-    cancelAnimationFrame(returnFocusFrameRef.current);
-    returnFocusFrameRef.current = requestAnimationFrame(() => activeTabRef.current?.focus());
-  };
   const handleOpenContextMenu = (tab: JsonTab, x: number, y: number) => {
-    setIsTabGuideVisible(false);
     const nextContextMenu = { tabId: tab.id, x, y };
     contextMenuRef.current = nextContextMenu;
     setContextMenu(nextContextMenu);
@@ -247,34 +264,37 @@ export const JsonTabs = () => {
     handleRenameSubmit();
   };
   const isRenameInvalid = renameDraft.trim().length === 0;
-  const tabCollectionKey = tabs.map(tab => tab.id).join(':');
   const contextMenuTabIndex = contextMenu
     ? tabs.findIndex(tab => tab.id === contextMenu.tabId)
     : -1;
-  const contextMenuTitle = getTabDisplayTitle(Math.max(contextMenuTabIndex, 0));
+  const contextMenuTitle =
+    contextMenuTabIndex >= 0
+      ? getTabDisplayTitle(tabs[contextMenuTabIndex], contextMenuTabIndex)
+      : '';
 
   return (
     <nav
       aria-label="JSON 标签"
-      className="workspace-tabs relative flex min-w-0 items-center gap-5 px-1"
+      data-focus-mode={isFocusMode}
+      className="workspace-tabs relative flex min-w-0 items-center gap-3 px-1"
       onKeyDownCapture={handleContextMenuKeyDown}
     >
       <Tabs
-        key={tabCollectionKey}
-        variant="secondary"
+        ref={listRef}
         selectedKey={activeTabId}
-        className="json-tabs min-w-0 flex-1 [&_[data-slot=tabs-tab]]:w-auto [&_[data-slot=tabs-tab]]:flex-none [&_[data-slot=tabs-tab]]:px-0"
+        className="json-tabs min-w-0"
         onSelectionChange={handleSelectionChange}
       >
-        <Tabs.ListContainer>
-          <Tabs.List aria-label="已打开的 JSON" className="gap-4">
+        <Tabs.ListContainer className="rounded-none bg-transparent">
+          <Tabs.List aria-label="已打开的 JSON" className="gap-1 p-0">
             {tabs.map((tab, index) => (
               <JsonTabItem
                 key={tab.id}
                 tab={tab}
                 index={index}
                 isCloseDisabled={tabs.length === 1}
-                tabRef={activeTabId === tab.id ? activeTabRef : undefined}
+                isIndicatorSelected={indicatorTabId === tab.id}
+                tabRef={activeTabId === tab.id ? handleActiveTabRef : undefined}
                 onClose={handleCloseTab}
                 onOpenContextMenu={handleOpenContextMenu}
               />
@@ -282,7 +302,6 @@ export const JsonTabs = () => {
           </Tabs.List>
         </Tabs.ListContainer>
       </Tabs>
-      <TabOnboardingGuide isVisible={isTabGuideVisible} onClose={handleCloseTabGuide} />
       <Dropdown isOpen={contextMenu !== null} onOpenChange={handleContextMenuOpenChange}>
         <Dropdown.Trigger
           aria-hidden="true"
@@ -470,22 +489,34 @@ export const JsonTabs = () => {
           </Popover.Dialog>
         </Popover.Content>
       </Popover.Root>
-      <Tip
-        ariaKeyShortcuts={getAriaShortcut('newTab')}
-        label={<ShortcutHint shortcut="newTab">新建标签</ShortcutHint>}
+      <Button
+        isIconOnly
+        size="sm"
+        aria-label="新建标签"
+        variant="ghost"
+        aria-keyshortcuts={getAriaShortcut('newTab')}
+        ref={element => {
+          addRef.current = element;
+          getShortcutRef('newTab')(element);
+        }}
+        className="size-7 shrink-0 rounded-lg bg-accent/10 text-blue-700 hover:bg-accent/15 active:bg-accent/20 dark:bg-accent/20 dark:text-blue-300 dark:hover:bg-accent/25 dark:active:bg-accent/30"
+        onPressChange={handleAddPressChange}
+        onPress={handleNewTab}
       >
-        <Button
-          isIconOnly
-          size="sm"
-          aria-label="新建标签"
-          aria-keyshortcuts={getAriaShortcut('newTab')}
-          ref={getShortcutRef('newTab')}
-          className="shrink-0"
-          onPress={handleNewTab}
-        >
-          <Plus size={14} />
-        </Button>
-      </Tip>
+        <Plus className="size-3.5" strokeWidth={2.25} />
+      </Button>
+      <Button
+        isIconOnly
+        size="sm"
+        variant="ghost"
+        aria-label={toolbarLabel}
+        aria-controls="workspace-toolbar"
+        aria-expanded={!isFocusMode}
+        className="ml-auto size-7 shrink-0 rounded-lg text-foreground/65 hover:bg-foreground/5 hover:text-foreground"
+        onPress={handleToggleFocusMode}
+      >
+        {isFocusMode ? <ChevronsDown size={18} /> : <ChevronsUp size={18} />}
+      </Button>
     </nav>
   );
 };

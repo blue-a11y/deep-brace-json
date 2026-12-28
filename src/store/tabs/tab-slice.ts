@@ -59,7 +59,7 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
     const apply = (result: ParseResult) => {
       patchTab(id, current => {
         const parsed = applyParseResult(current, result);
-        return shouldPreserveView
+        return shouldPreserveView && result.ok
           ? { ...parsed, collapsed: tab.collapsed, touched: tab.touched }
           : parsed;
       });
@@ -86,7 +86,7 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
     cancelAutoParse(tab.id);
     const result = parseInput(tab.input);
     if (!result.ok) {
-      patchTab(tab.id, current => ({ ...current, result, isDirty: false, isParsing: false }));
+      patchTab(tab.id, current => applyParseResult(current, result));
       notifyResult(result);
       return false;
     }
@@ -201,36 +201,29 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
     closeTab: id => closeTabs([id]),
     closeTabs,
 
-    restoreTab: (tab, target, shouldActivate = true) => {
-      if (shouldActivate && get().activeTabId !== tab.id) {
-        void captureActiveTabScrollPositions();
-      }
-      const shouldRestore = !get().tabs.some(item => item.id === tab.id);
-      set(state => {
-        if (state.tabs.some(item => item.id === tab.id)) {
-          return shouldActivate ? { activeTabId: tab.id } : state;
-        }
-        const nextIndex = target.nextTabId
-          ? state.tabs.findIndex(item => item.id === target.nextTabId)
-          : -1;
-        const previousIndex = target.previousTabId
-          ? state.tabs.findIndex(item => item.id === target.previousTabId)
-          : -1;
+    restoreTabs: (closed, activeTabId) => {
+      const current = get();
+      const tabs = [...current.tabs];
+      for (const { tab, target } of closed) {
+        if (tabs.some(item => item.id === tab.id)) continue;
+        const nextIndex = tabs.findIndex(item => item.id === target.nextTabId);
+        const previousIndex = tabs.findIndex(item => item.id === target.previousTabId);
         const insertAt =
-          nextIndex >= 0
-            ? nextIndex
-            : previousIndex >= 0
-              ? previousIndex + 1
-              : Math.min(target.index, state.tabs.length);
-        const tabs = [...state.tabs.slice(0, insertAt), tab, ...state.tabs.slice(insertAt)];
-        return { tabs, activeTabId: shouldActivate ? tab.id : state.activeTabId };
-      });
-      if (shouldRestore && (tab.isDirty || tab.isParsing)) {
-        autoParseTimers.set(
-          tab.id,
-          setTimeout(() => parseTab(tab.id, true, !tab.isDirty), AUTO_PARSE_DELAY),
-        );
+          nextIndex >= 0 ? nextIndex : previousIndex >= 0 ? previousIndex + 1 : target.index;
+        tabs.splice(insertAt, 0, tab);
+        if (tab.isDirty || tab.isParsing) {
+          autoParseTimers.set(
+            tab.id,
+            setTimeout(() => parseTab(tab.id, true, !tab.isDirty), AUTO_PARSE_DELAY),
+          );
+        }
       }
+      const nextActiveId = tabs.some(tab => tab.id === activeTabId)
+        ? activeTabId
+        : current.activeTabId;
+      if (nextActiveId !== current.activeTabId) captureActiveTabScrollPositions();
+      // 整批只发布一次状态，避免刷新时读到部分恢复的标签。
+      set({ tabs, activeTabId: nextActiveId });
     },
 
     editInput: input => {

@@ -20,7 +20,6 @@ const shortcutHandlers: Record<ShortcutId, () => void> = {
   toggleEditorFocus: () => dispatchWorkspaceCommand('toggleEditorFocus'),
   renameTab: () => dispatchWorkspaceCommand('renameTab'),
   openTheme: () => dispatchWorkspaceCommand('openTheme'),
-  openSettings: () => dispatchWorkspaceCommand('openSettings'),
   openShortcuts: () => dispatchWorkspaceCommand('openShortcuts'),
   searchTree: () => dispatchWorkspaceCommand('toggleTreeSearch'),
   copyTree: () => dispatchWorkspaceCommand('copyTree'),

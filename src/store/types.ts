@@ -36,8 +36,10 @@ export type JsonTabsSlice = {
   renameTab: (id: string, title: string) => boolean;
   closeTab: (id: string) => void;
   closeTabs: (ids: string[]) => void;
-  /** 批量恢复时可禁用逐项激活,全部恢复后再统一选择活动标签。 */
-  restoreTab: (tab: JsonTab, target: JsonTabRestoreTarget, shouldActivate?: boolean) => void;
+  restoreTabs: (
+    closed: { tab: JsonTab; target: JsonTabRestoreTarget }[],
+    activeTabId: string,
+  ) => void;
   editInput: (value: string) => void;
   parse: (isQuiet?: boolean) => void;
   /** 以下变换类 action 返回是否成功（用于触发图标反馈动画） */
@@ -54,13 +56,14 @@ export type JsonTabsSlice = {
 type PreferencesSlice = {
   shortcutModifiers: ShortcutModifiers;
   setShortcutModifiers: (value: ShortcutModifiers) => void;
+  isFocusMode: boolean;
+  toggleFocusMode: () => void;
   isDark: boolean;
   codeFont: CodeFont;
   isCodeBold: boolean;
   isCodeItalic: boolean;
   indentSize: IndentSize;
   treeTheme: TreeTheme;
-  shouldShowFullLongStrings: boolean;
   treeSearchPosition: TreeSearchPosition | null;
   toggleTheme: () => void;
   setCodeFont: (value: CodeFont) => void;
@@ -68,7 +71,6 @@ type PreferencesSlice = {
   setIsCodeItalic: (value: boolean) => void;
   setIndentSize: (value: IndentSize) => void;
   setTreeTheme: (value: TreeTheme) => void;
-  setShouldShowFullLongStrings: (value: boolean) => void;
   setTreeSearchPosition: (value: TreeSearchPosition | null) => void;
 };
 
@@ -80,6 +82,7 @@ type TreeViewSlice = {
 /** 重置前状态的完整快照,用于 Toast 撤销恢复 */
 export type ResetSnapshot = {
   shortcutModifiers: ShortcutModifiers;
+  isFocusMode: boolean;
   tabs: JsonTab[];
   activeTabId: string;
   isDark: boolean;
@@ -89,7 +92,6 @@ export type ResetSnapshot = {
   indentSize: IndentSize;
   treeTheme: TreeTheme;
   shouldWrap: boolean;
-  shouldShowFullLongStrings: boolean;
   treeSearchPosition: TreeSearchPosition | null;
   scroll: TabScrollSnapshot;
   /** 分栏面板宽度的原始持久化值,撤销时还原;重置前不存在则为 null */
@@ -100,9 +102,9 @@ type AppResetSlice = {
   /** 重置代数:每次重置/撤销自增,作为工作区容器 key 驱动整棵子树重挂载 */
   resetEpoch: number;
   /** 清空全部数据恢复出厂默认:恢复示例和空白标签,偏好回到默认值,滚动/分栏记忆一并清除 */
-  resetAll: () => Promise<void>;
+  resetAll: () => Promise<boolean>;
   /** 撤销重置:恢复快照里的标签页、偏好、滚动与分栏布局 */
-  restoreResetSnapshot: (snapshot: ResetSnapshot) => Promise<void>;
+  restoreResetSnapshot: (snapshot: ResetSnapshot) => Promise<boolean>;
 };
 
 export type DeepBraceState = JsonTabsSlice & PreferencesSlice & TreeViewSlice & AppResetSlice;

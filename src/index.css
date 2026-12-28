@@ -125,12 +125,33 @@ body {
   }
 }
 
-/* 标签列表会裁切横向溢出，HeroUI 的外部焦点环因此只剩左右两条竖线。
-   标签以选中下划线表达激活态，方向键移动时选中态跟随焦点，这里直接收敛焦点环。 */
+@media (prefers-reduced-motion: no-preference) {
+  header.workspace-toolbar,
+  nav.workspace-tabs {
+    transition-duration: 220ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  header.workspace-toolbar {
+    transition-property: height, opacity;
+  }
+  nav.workspace-tabs {
+    transition-property: margin-top;
+  }
+}
+
+/* 横向滚动容器会裁切外部焦点环，改为内描边。 */
 .json-tabs .tabs__tab:focus-visible,
 .json-tabs .tabs__tab[data-focus-visible='true'] {
   box-shadow: none;
-  outline: none;
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* 鼠标悬停前保留关闭按钮的占位，触屏和键盘用户始终能找到操作。 */
+@media (hover: hover) and (pointer: fine) {
+  .json-tabs .tabs__tab:not([data-selected='true'], :hover, :focus-within) > button {
+    opacity: 0;
+  }
 }
 
 /* 可撤销通知包含即时操作按钮：三列统一按垂直中心对齐。 */

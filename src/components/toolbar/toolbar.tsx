@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
 import { useStore } from '../../store/use-store';
-import { AppSettings } from '../settings/app-settings';
 import { ThemeSettings } from '../settings/theme-settings';
 import { Brand } from '../shared/brand';
 import { GithubMark } from '../shared/github-mark';
@@ -59,6 +58,7 @@ export const Toolbar = () => {
   const { getAriaShortcut, getShortcutLabel, getShortcutRef } = useShortcutLabels();
   const handleToggleTheme = useStore(state => state.toggleTheme);
   const isDark = useStore(state => state.isDark);
+  const isFocusMode = useStore(state => state.isFocusMode);
   const indentSize = useStore(state => state.indentSize);
   const handleIndentSizeChange = useStore(state => state.setIndentSize);
   const actionVisibility = useToolbarActionVisibility();
@@ -73,7 +73,13 @@ export const Toolbar = () => {
   };
 
   return (
-    <header className="workspace-toolbar flex shrink-0 items-center gap-2 px-1 py-1.5">
+    // 保持主题和快捷键弹窗的命令订阅，专注模式下仍能用键盘打开。
+    <header
+      id="workspace-toolbar"
+      inert={isFocusMode}
+      data-focus-mode={isFocusMode}
+      className="workspace-toolbar flex shrink-0 items-center gap-2 overflow-clip px-1"
+    >
       <div className="mr-1 flex shrink-0 items-baseline gap-2.5 md:mr-3">
         <Brand />
         {/* 工具特性 */}
@@ -119,7 +125,6 @@ export const Toolbar = () => {
         {actionVisibility.shouldShowAppearance && <ThemeSettings />}
 
         {actionVisibility.shouldShowShortcuts && <ShortcutHelp />}
-        {actionVisibility.shouldShowSettings && <AppSettings />}
         {actionVisibility.shouldShowTheme && (
           <Tabs
             aria-label="主题"
@@ -156,18 +161,16 @@ export const Toolbar = () => {
           </Tabs>
         )}
         {actionVisibility.shouldShowGithub && (
-          <Tip label="查看 GitHub 仓库">
-            <Button
-              isIconOnly
-              aria-label="打开 GitHub 仓库"
-              size="sm"
-              variant="tertiary"
-              className="shrink-0"
-              onPress={handleOpenRepository}
-            >
-              <GithubMark />
-            </Button>
-          </Tip>
+          <Button
+            isIconOnly
+            aria-label="打开 GitHub 仓库"
+            size="sm"
+            variant="tertiary"
+            className="shrink-0"
+            onPress={handleOpenRepository}
+          >
+            <GithubMark />
+          </Button>
         )}
       </div>
     </header>

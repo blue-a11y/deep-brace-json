@@ -5,6 +5,7 @@ import type { ToastContentValue } from '@heroui/react';
 
 type ToastOptions = Omit<ToastContentValue, 'title'> & {
   timeout?: number;
+  shouldAnimate?: boolean;
   onClose?: () => void;
 };
 
@@ -40,9 +41,9 @@ const startQueueTransition = (update: QueueUpdate): Promise<void> => {
   return transition.finished.catch(() => undefined);
 };
 
-const scheduleQueueTransition = (update: QueueUpdate) => {
-  const start = () => startQueueTransition(update);
-  const pending = transitionChain ? transitionChain.then(start, start) : start();
+const scheduleQueueTransition = (update: QueueUpdate, shouldAnimate = true) => {
+  const start = () => (shouldAnimate ? startQueueTransition(update) : applyQueueUpdate(update));
+  const pending = transitionChain ? transitionChain.then(start, start) : Promise.resolve(start());
   const tracked = pending.finally(() => {
     if (transitionChain === tracked) transitionChain = null;
   });
@@ -83,7 +84,7 @@ const notify = (title: ReactNode, variant: ToastVariant, options?: ToastOptions)
       },
     );
     queueKeys.set(key, queueKey);
-  });
+  }, options?.shouldAnimate);
   return key;
 };
 

@@ -4,7 +4,6 @@ export const TOOLBAR_ACTION_MIN_WIDTH = {
   indent: 800,
   appearance: 680,
   shortcuts: 600,
-  settings: 560,
   theme: 480,
   github: 340,
 } as const;

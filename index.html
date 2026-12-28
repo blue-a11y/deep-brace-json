@@ -74,9 +74,8 @@
         --startup-surface: #fff;
         --startup-placeholder: #e8e8eb;
         --startup-muted: #71717a;
-        --workspace-pane-shadow: 0 1px 4px rgb(15 23 42 / 0.08);
         --workspace-toolbar-height: 48px;
-        --workspace-tabs-height: 36px;
+        --workspace-tabs-height: 28px;
         /* 状态栏：12.5px 字号 × 1.5 行高 + 上下各 4px。 */
         --workspace-status-height: 26.75px;
       }
@@ -91,19 +90,18 @@
         margin-top: -4px;
         margin-bottom: 12px;
       }
+      .workspace-toolbar[data-focus-mode='true'] {
+        height: 0;
+        opacity: 0;
+      }
+      /* 收起后保留外层的 8px 顶部内边距和 8px 行间距。 */
+      .workspace-tabs[data-focus-mode='true'] {
+        margin-top: 0;
+      }
       .workspace-status {
         box-sizing: border-box;
         height: var(--workspace-status-height);
         line-height: 18.75px;
-      }
-      .workspace-pane-shadow,
-      .startup-pane {
-        box-shadow: var(--workspace-pane-shadow);
-      }
-      @media (min-width: 768px) {
-        :root {
-          --workspace-tabs-height: 33px;
-        }
       }
       .startup-shell {
         position: fixed;
@@ -128,6 +126,7 @@
       }
       .startup-toolbar {
         flex-shrink: 0;
+        overflow: clip;
         justify-content: space-between;
         gap: 8px;
         padding: 0 4px;
@@ -298,9 +297,8 @@
         }
       }
       .startup-tabs {
-        gap: 24px;
+        gap: 12px;
         padding: 0 4px;
-        border-bottom: 1px solid var(--startup-placeholder);
       }
       .startup-body {
         display: flex;
@@ -308,13 +306,33 @@
         min-height: 0;
         flex-direction: column;
       }
-      .startup-tabs span {
-        width: 80px;
-        height: 12px;
+      .startup-tab-list {
+        display: flex;
+        min-width: 0;
+        gap: 4px;
+        overflow: hidden;
       }
-      .startup-tabs span:last-child {
-        width: 60px;
+      .startup-tabs span {
+        flex: none;
+        width: var(--workspace-tabs-height);
+        height: var(--workspace-tabs-height);
+        border-radius: 8px;
+      }
+      .startup-tab-list span {
+        width: 106px;
+      }
+      .startup-tab-list span:only-child {
+        width: 82px;
+      }
+      .startup-add {
+        opacity: 0.7;
+      }
+      .startup-toggle {
+        margin-left: auto;
         opacity: 0.6;
+      }
+      .startup-shell[data-pending] :is(.startup-toolbar, .startup-tabs, .startup-workspace) {
+        visibility: hidden;
       }
       .startup-workspace {
         display: flex;
@@ -398,9 +416,13 @@
         .startup-workspace {
           display: grid;
           grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-rows: repeat(2, minmax(240px, 1fr));
+          overflow-y: auto;
           gap: 12px;
           padding: 0;
+        }
+        .startup-workspace::-webkit-scrollbar {
+          width: 8px;
         }
         .startup-pane {
           margin: 0;
@@ -422,7 +444,6 @@
         --startup-surface: color-mix(in oklab, var(--startup-foreground) 5%, transparent);
         --startup-placeholder: #343438;
         --startup-muted: #a1a1aa;
-        --workspace-pane-shadow: 0 1px 4px rgb(0 0 0 / 0.22);
       }
     </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -437,7 +458,7 @@
   <body>
     <div id="root">
       <div class="startup-shell" aria-label="工作区加载状态">
-        <div class="startup-toolbar workspace-toolbar" aria-hidden="true">
+        <div class="startup-toolbar workspace-toolbar" data-focus-mode="true" aria-hidden="true">
           <div class="startup-brand">
             <span class="startup-logo brand-symbol">{ }</span>
             <h1 class="brand-wordmark">DeepBrace JSON</h1>
@@ -462,9 +483,6 @@
             <span class="startup-tool startup-tool-icon startup-placeholder" data-action="shortcuts"
               ><span>快捷键</span></span
             >
-            <span class="startup-tool startup-tool-icon startup-placeholder" data-action="settings"
-              ><span>设置</span></span
-            >
             <span class="startup-tool startup-placeholder" data-action="theme"></span>
             <span
               class="startup-tool startup-tool-icon startup-placeholder"
@@ -473,11 +491,15 @@
           </div>
         </div>
         <div class="startup-body">
-          <div class="startup-tabs workspace-tabs" aria-hidden="true">
-            <span class="startup-placeholder"></span>
-            <span class="startup-placeholder"></span>
+          <div class="startup-tabs workspace-tabs" data-focus-mode="true" aria-hidden="true">
+            <div class="startup-tab-list">
+              <span class="startup-placeholder"></span>
+              <span class="startup-placeholder"></span>
+            </div>
+            <span class="startup-add startup-placeholder"></span>
+            <span class="startup-toggle startup-placeholder"></span>
           </div>
-          <div class="startup-workspace" aria-hidden="true">
+          <div class="startup-workspace" aria-hidden="true" inert>
             <div class="startup-pane" data-workspace-pane="editor">
               <div class="startup-pane-heading">
                 <span class="startup-placeholder"></span><span class="startup-placeholder"></span>

@@ -8,7 +8,6 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { Button } from '@heroui/react';
 import {
   ArrowLeftRight,
   Check,
@@ -22,11 +21,7 @@ import {
   WrapText,
 } from 'lucide-react';
 import { serializeForCopy, TREE_INDENT_PIXEL_RATIO } from '../../lib/parse/indent';
-import {
-  isLargeResult,
-  LARGE_INPUT_LENGTH,
-  LARGE_VALUE_PREVIEW_LENGTH,
-} from '../../lib/parse/large-document';
+import { isLargeResult, LARGE_INPUT_LENGTH } from '../../lib/parse/large-document';
 import { collectFirstLevelContainerPaths } from '../../lib/parse/parse';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
 import { bindTreeTabScrollPosition } from '../../lib/storage/tab-scroll';
@@ -35,8 +30,7 @@ import { buildTreeRows } from '../../lib/tree/tree-rows';
 import { toast } from '../../lib/workspace/toast';
 import { useWorkspaceCommand } from '../../lib/workspace/use-workspace-command';
 import { selectActiveTab, useStore } from '../../store/use-store';
-import { Tip } from '../shared/tip';
-import { ShortcutHint } from '../shortcuts/shortcut-hint';
+import { PaneAction } from '../shared/pane-action';
 import { TreeMinimap } from './tree-minimap';
 import { TreeNode } from './tree-node';
 import { TreePathMenu, type TreePathMenuTarget } from './tree-path-menu';
@@ -45,36 +39,22 @@ import { useTreeSearch } from './use-tree-search';
 import { VirtualTree } from './virtual-tree';
 
 const COPY_FEEDBACK_DURATION_MS = 1500;
-const LARGE_DOCUMENT_NOTICE = `大文档预览 · 按需渲染，长值仅预览前 ${LARGE_VALUE_PREVIEW_LENGTH} 字符；复制保留完整内容`;
 /* ---------- 面板头部 / 各状态面板 ---------- */
 
-const PaneHeader = ({
-  title,
-  notice,
-  extra,
-}: {
-  title: string;
-  notice?: string;
-  extra?: ReactNode;
-}) => {
-  return (
-    <div className="flex min-h-10 min-w-0 shrink-0 flex-wrap items-center gap-x-2 px-4 py-1 text-xs text-foreground/55">
-      <Eye size={13} className="shrink-0" />
-      <span className="shrink-0 whitespace-nowrap font-medium">{title}</span>
-      {notice && (
-        <Tip label={notice} triggerClassName="min-w-0 flex-1 text-left text-foreground/50">
-          <span className="block truncate">{notice}</span>
-        </Tip>
-      )}
-      <div className="panel-header-actions ml-auto flex min-w-0 flex-wrap justify-end gap-2">
-        {extra}
-      </div>
+const PREVIEW_TITLE = '预览';
+
+const PaneHeader = ({ extra }: { extra?: ReactNode }) => (
+  <div className="flex min-h-10 min-w-0 shrink-0 flex-wrap items-center gap-x-2 px-4 py-1 text-xs text-foreground/55">
+    <Eye size={13} className="shrink-0" />
+    <span className="shrink-0 whitespace-nowrap font-medium">{PREVIEW_TITLE}</span>
+    <div className="panel-header-actions ml-auto flex min-w-0 flex-wrap justify-end gap-2">
+      {extra}
     </div>
-  );
-};
+  </div>
+);
 
 export const TreeView = () => {
-  const { getAriaShortcut, getShortcutRef } = useShortcutLabels();
+  const { getAriaShortcut } = useShortcutLabels();
   const activeTab = useStore(selectActiveTab);
   const result = activeTab.result;
   const data = result?.ok ? result.data : null;
@@ -84,7 +64,6 @@ export const TreeView = () => {
   const indentSize = useStore(state => state.indentSize);
   const treeTheme = useStore(state => state.treeTheme);
   const isDark = useStore(state => state.isDark);
-  const shouldShowFullLongStrings = useStore(state => state.shouldShowFullLongStrings);
   const treeSearchPosition = useStore(state => state.treeSearchPosition);
   const handleTreeSearchPositionChange = useStore(state => state.setTreeSearchPosition);
   const handleClear = useStore(state => state.clear);
@@ -137,7 +116,6 @@ export const TreeView = () => {
         path={[]}
         collapsed={treeSearch.effectiveCollapsed}
         touched={touched}
-        shouldShowFullLongStrings={shouldShowFullLongStrings}
         onToggle={handleToggleNode}
         indent={indentSize * TREE_INDENT_PIXEL_RATIO}
         forcedOpenPaths={treeSearch.forcedOpenPaths}
@@ -155,7 +133,6 @@ export const TreeView = () => {
       treeSearch.activeEntry?.key,
       treeSearch.searchOptions,
       touched,
-      shouldShowFullLongStrings,
       handleToggleNode,
       handleOpenPathMenu,
       indentSize,
@@ -179,7 +156,7 @@ export const TreeView = () => {
       binding();
       if (treeScrollBindingRef.current === binding) treeScrollBindingRef.current = null;
     };
-  }, [activeTab.id, isLargeDocument]);
+  }, [activeTab.id, result, isLargeDocument]);
   const handleMinimapNavigateStart = useCallback(() => {
     treeScrollBindingRef.current?.interrupt();
   }, []);
@@ -238,7 +215,7 @@ export const TreeView = () => {
     <section
       ref={treePaneRef}
       tabIndex={-1}
-      aria-label="树形预览"
+      aria-label={PREVIEW_TITLE}
       aria-keyshortcuts={
         !isLargeDocument
           ? `${getAriaShortcut('scrollTreeTop')} ${getAriaShortcut('scrollTreeBottom')}`
@@ -247,131 +224,73 @@ export const TreeView = () => {
       className="pane-responsive-actions relative flex h-full min-h-0 flex-col outline-none"
     >
       <PaneHeader
-        title="树形预览"
-        notice={isLargeDocument ? LARGE_DOCUMENT_NOTICE : undefined}
         extra={
           <>
-            <Tip
-              ariaKeyShortcuts={getAriaShortcut('searchTree')}
-              label={<ShortcutHint shortcut="searchTree">搜索键、值或路径</ShortcutHint>}
+            <PaneAction
+              shortcut="searchTree"
+              label="搜索"
+              aria-label="搜索树节点"
+              aria-pressed={treeSearch.isOpen}
+              onPress={handleToggleSearch}
             >
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="搜索树节点"
-                aria-keyshortcuts={getAriaShortcut('searchTree')}
-                ref={element => {
-                  getShortcutRef('searchTree')(element);
-                }}
-                aria-pressed={treeSearch.isOpen}
-                onPress={handleToggleSearch}
-              >
-                <Search size={14} />
-                <span className="pane-action-label">搜索</span>
-              </Button>
-            </Tip>
-            <Tip
-              ariaKeyShortcuts={getAriaShortcut('copyTree')}
-              label={
-                <ShortcutHint shortcut="copyTree">{isCopied ? '已复制' : '复制内容'}</ShortcutHint>
-              }
+              <Search size={14} />
+            </PaneAction>
+            <PaneAction
+              shortcut="copyTree"
+              label={isCopied ? '已复制' : '复制'}
+              onPress={handleCopy}
             >
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-keyshortcuts={getAriaShortcut('copyTree')}
-                ref={getShortcutRef('copyTree')}
-                onPress={handleCopy}
-              >
-                <span className="relative inline-grid place-items-center">
-                  <Copy
-                    size={14}
-                    className={`col-start-1 row-start-1 transition-all duration-200 ${!isCopied ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}
-                  />
-                  <Check
-                    size={14}
-                    className={`col-start-1 row-start-1 text-emerald-500 transition-all duration-200 ${isCopied ? 'scale-100 rotate-0 opacity-100' : 'scale-50 -rotate-90 opacity-0'}`}
-                  />
-                </span>
-                <span className="pane-action-label">{isCopied ? '已复制' : '复制'}</span>
-              </Button>
-            </Tip>
-            <Tip
-              ariaKeyShortcuts={getAriaShortcut('clear')}
-              label={<ShortcutHint shortcut="clear">清空</ShortcutHint>}
+              <span className="relative inline-grid place-items-center">
+                <Copy
+                  size={14}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${!isCopied ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}
+                />
+                <Check
+                  size={14}
+                  className={`col-start-1 row-start-1 text-emerald-500 transition-all duration-200 ${isCopied ? 'scale-100 rotate-0 opacity-100' : 'scale-50 -rotate-90 opacity-0'}`}
+                />
+              </span>
+            </PaneAction>
+            <PaneAction shortcut="clear" label="清空" onPress={handleClear}>
+              <Trash2 size={14} />
+            </PaneAction>
+            <PaneAction
+              shortcut="toggleWrap"
+              label={shouldWrap ? '换行已开' : '换行已关'}
+              className="tree-wrap-toggle"
+              aria-label={shouldWrap ? '自动换行已开启，点击关闭' : '自动换行已关闭，点击开启'}
+              aria-pressed={shouldWrap}
+              onPress={handleToggleWrap}
             >
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-keyshortcuts={getAriaShortcut('clear')}
-                ref={getShortcutRef('clear')}
-                onPress={handleClear}
-              >
-                <Trash2 size={14} />
-                <span className="pane-action-label">清空</span>
-              </Button>
-            </Tip>
-            <Tip
-              ariaKeyShortcuts={getAriaShortcut('toggleWrap')}
-              label={
-                <ShortcutHint shortcut="toggleWrap">
-                  {shouldWrap ? '关闭自动换行（可左右滚动）' : '开启自动换行'}
-                </ShortcutHint>
-              }
+              <span className="relative inline-grid place-items-center">
+                <WrapText
+                  size={14}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${shouldWrap ? 'rotate-0 opacity-100' : 'rotate-90 opacity-0'}`}
+                />
+                <ArrowLeftRight
+                  size={14}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${!shouldWrap ? 'rotate-0 opacity-100' : '-rotate-90 opacity-0'}`}
+                />
+              </span>
+            </PaneAction>
+            <PaneAction
+              shortcut="toggleCollapse"
+              label={hasCollapsedNodes ? '展开' : '折叠'}
+              aria-label={hasCollapsedNodes ? '展开全部' : '折叠一级对象 / 数组'}
+              isDisabled={!hasCollapsedNodes && !canCollapseFirstLevel}
+              onPress={handleToggleTreeCollapse}
             >
-              <Button
-                size="sm"
-                variant="ghost"
-                className="tree-wrap-toggle"
-                aria-label={shouldWrap ? '自动换行已开启，点击关闭' : '自动换行已关闭，点击开启'}
-                aria-pressed={shouldWrap}
-                aria-keyshortcuts={getAriaShortcut('toggleWrap')}
-                ref={getShortcutRef('toggleWrap')}
-                onPress={handleToggleWrap}
-              >
-                <span className="relative inline-grid place-items-center">
-                  <WrapText
-                    size={14}
-                    className={`col-start-1 row-start-1 transition-all duration-200 ${shouldWrap ? 'rotate-0 opacity-100' : 'rotate-90 opacity-0'}`}
-                  />
-                  <ArrowLeftRight
-                    size={14}
-                    className={`col-start-1 row-start-1 transition-all duration-200 ${!shouldWrap ? 'rotate-0 opacity-100' : '-rotate-90 opacity-0'}`}
-                  />
-                </span>
-                <span className="pane-action-label">{shouldWrap ? '换行已开' : '换行已关'}</span>
-              </Button>
-            </Tip>
-            <Tip
-              ariaKeyShortcuts={getAriaShortcut('toggleCollapse')}
-              label={
-                <ShortcutHint shortcut="toggleCollapse">
-                  {hasCollapsedNodes ? '展开全部' : '折叠一级对象 / 数组'}
-                </ShortcutHint>
-              }
-            >
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={hasCollapsedNodes ? '展开全部' : '折叠一级对象 / 数组'}
-                aria-keyshortcuts={getAriaShortcut('toggleCollapse')}
-                ref={getShortcutRef('toggleCollapse')}
-                isDisabled={!hasCollapsedNodes && !canCollapseFirstLevel}
-                onPress={handleToggleTreeCollapse}
-              >
-                <span className="relative inline-grid place-items-center">
-                  <UnfoldVertical
-                    size={14}
-                    className={`col-start-1 row-start-1 transition-all duration-200 ${hasCollapsedNodes ? 'rotate-0 opacity-100' : 'rotate-180 opacity-0'}`}
-                  />
-                  <FoldVertical
-                    size={14}
-                    className={`col-start-1 row-start-1 transition-all duration-200 ${!hasCollapsedNodes ? 'rotate-0 opacity-100' : '-rotate-180 opacity-0'}`}
-                  />
-                </span>
-                <span className="pane-action-label">{hasCollapsedNodes ? '展开' : '折叠'}</span>
-              </Button>
-            </Tip>
+              <span className="relative inline-grid place-items-center">
+                <UnfoldVertical
+                  size={14}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${hasCollapsedNodes ? 'rotate-0 opacity-100' : 'rotate-180 opacity-0'}`}
+                />
+                <FoldVertical
+                  size={14}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${!hasCollapsedNodes ? 'rotate-0 opacity-100' : '-rotate-180 opacity-0'}`}
+                />
+              </span>
+            </PaneAction>
           </>
         }
       />
@@ -399,11 +318,10 @@ export const TreeView = () => {
         <VirtualTree
           key={activeTab.id}
           tabId={activeTab.id}
-          data={data}
+          result={result}
           collapsed={treeSearch.effectiveCollapsed}
           touched={touched}
           shouldWrap={shouldWrap}
-          shouldShowFullLongStrings={shouldShowFullLongStrings}
           indent={indentSize * TREE_INDENT_PIXEL_RATIO}
           theme={treeTheme}
           paletteKey={`${treeTheme}:${isDark}`}
@@ -420,7 +338,7 @@ export const TreeView = () => {
           <div
             ref={treeScrollRef}
             role="region"
-            aria-label="树形预览内容"
+            aria-label="预览内容"
             className={`tree-body min-h-0 min-w-0 flex-1 overflow-auto px-4 ${shouldWrap ? 'tree-wrap' : 'tree-nowrap'}`}
             data-tree-theme={treeTheme}
             style={treeStyle}
@@ -443,8 +361,8 @@ export const TreeView = () => {
 
 export const EmptyPane = ({ hint }: { hint: string }) => {
   return (
-    <section aria-label="树形预览" className="flex h-full min-h-0 flex-col">
-      <PaneHeader title="树形预览" />
+    <section aria-label={PREVIEW_TITLE} className="flex h-full min-h-0 flex-col">
+      <PaneHeader />
       <div className="grid flex-1 place-items-center">
         <div className="flex flex-col items-center gap-2 text-foreground/35">
           <Eye size={22} />
@@ -465,8 +383,8 @@ export const ErrorPane = ({
   column?: number;
 }) => {
   return (
-    <section aria-label="树形预览" className="flex h-full min-h-0 flex-col">
-      <PaneHeader title="树形预览" />
+    <section aria-label={PREVIEW_TITLE} className="flex h-full min-h-0 flex-col">
+      <PaneHeader />
       <div className="flex-1 overflow-auto p-4">
         <div className="rounded-xl bg-red-500/10 p-4">
           <div className="flex items-center gap-2 text-sm font-medium text-red-500">

@@ -24,7 +24,6 @@ const SHORTCUTS = {
   scrollTreeTop: { code: 'Home', key: 'Home' },
   scrollTreeBottom: { code: 'End', key: 'End' },
   openTheme: { code: 'KeyT', key: 'T' },
-  openSettings: { code: 'KeyS', key: 'S' },
   openShortcuts: { code: 'KeyH', key: 'H' },
   toggleTheme: { code: 'KeyB', key: 'B' },
 } as const;
@@ -70,7 +69,6 @@ export const SHORTCUT_GROUPS = [
     items: [
       { id: 'openTheme', label: '配色与字体' },
       { id: 'toggleTheme', label: '切换明暗模式' },
-      { id: 'openSettings', label: '全局设置' },
       { id: 'openShortcuts', label: '快捷键设置' },
     ],
   },
