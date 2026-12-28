@@ -1,17 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { shallow } from 'zustand/vanilla/shallow';
 import { DEFAULT_INDENT_SIZE, INDENT_OPTIONS, type IndentSize } from '../lib/parse/indent';
 import { parseInput } from '../lib/parse/parse';
 import { SAMPLE } from '../lib/parse/sample';
 import { DEFAULT_SHORTCUT_MODIFIERS, isShortcutModifiers } from '../lib/shortcuts/shortcuts';
-import {
-  createIndexedDbPersistStorage,
-  INDEXED_DB_STORES,
-} from '../lib/storage/indexed-db-storage';
-import {
-  clearPanelLayoutStorage,
-  restorePanelLayoutSnapshot,
-} from '../lib/storage/panel-layout-storage';
+import { restorePanelLayoutSnapshot } from '../lib/storage/panel-layout-storage';
 import {
   getInitialIsDark,
   readColorMode,
@@ -20,9 +14,10 @@ import {
 } from '../lib/storage/storage';
 import {
   captureActiveTabScrollPositions,
-  clearTabScrollPositions,
-  restoreTabScrollSnapshot,
+  replaceTabScrollPositions,
+  syncScrollTabs,
 } from '../lib/storage/tab-scroll';
+import { createWorkspaceStorage } from '../lib/storage/workspace-storage';
 import { DEFAULT_CODE_FONT, isCodeFont, type CodeFont } from '../lib/theme/code-font';
 import { isTreeSearchPosition } from '../lib/tree/tree-search-position';
 import { DEFAULT_TREE_THEME, TREE_THEME_OPTIONS, type TreeTheme } from '../lib/tree/tree-theme';
@@ -41,25 +36,43 @@ type PersistedDeepBraceState = Pick<
   DeepBraceState,
   | 'tabs'
   | 'activeTabId'
+  | 'isFocusMode'
   | 'codeFont'
   | 'isCodeBold'
   | 'isCodeItalic'
   | 'indentSize'
   | 'treeTheme'
   | 'shouldWrap'
-  | 'shouldShowFullLongStrings'
   | 'treeSearchPosition'
   | 'shortcutModifiers'
 >;
 
-const appStateStorage = createIndexedDbPersistStorage<PersistedDeepBraceState>(
-  INDEXED_DB_STORES.appState,
-);
+const appStateStorage = createWorkspaceStorage<PersistedDeepBraceState>((previous, next) => {
+  const { tabs, ...preferences } = previous;
+  const { tabs: nextTabs, ...nextPreferences } = next;
+  if (
+    !Array.isArray(tabs) ||
+    tabs.length !== nextTabs.length ||
+    !shallow(preferences, nextPreferences)
+  )
+    return false;
+  return nextTabs.every((tab, index) => {
+    const previousTab = tabs[index];
+    if (!previousTab) return false;
+    const { collapsed, touched, ...fields } = previousTab;
+    const { collapsed: nextCollapsed, touched: nextTouched, ...nextFields } = tab;
+    return (
+      shallow(fields, nextFields) &&
+      shallow(collapsed, nextCollapsed) &&
+      shallow(touched, nextTouched)
+    );
+  });
+});
 
 export const applyTheme = (isDark: boolean) => {
   document.documentElement.classList.toggle('dark', isDark);
   document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-  writeColorMode(isDark);
+  return writeColorMode(isDark);
 };
 
 export const applyCodeFont = (codeFont: CodeFont) => {
@@ -108,6 +121,7 @@ const mergePersistedState = (persistedState: unknown, currentState: DeepBraceSta
       : DEFAULT_SHORTCUT_MODIFIERS,
     tabs,
     activeTabId,
+    isFocusMode: persisted.isFocusMode !== false,
     isDark: colorMode === null ? currentState.isDark : colorMode === 'dark',
     codeFont: isCodeFont(persisted.codeFont) ? persisted.codeFont : currentState.codeFont,
     isCodeBold: typeof persisted.isCodeBold === 'boolean' ? persisted.isCodeBold : false,
@@ -116,10 +130,6 @@ const mergePersistedState = (persistedState: unknown, currentState: DeepBraceSta
     treeTheme: isTreeTheme(persisted.treeTheme) ? persisted.treeTheme : currentState.treeTheme,
     shouldWrap:
       typeof persisted.shouldWrap === 'boolean' ? persisted.shouldWrap : currentState.shouldWrap,
-    shouldShowFullLongStrings:
-      typeof persisted.shouldShowFullLongStrings === 'boolean'
-        ? persisted.shouldShowFullLongStrings
-        : currentState.shouldShowFullLongStrings,
     treeSearchPosition: isTreeSearchPosition(persisted.treeSearchPosition)
       ? persisted.treeSearchPosition
       : null,
@@ -130,13 +140,13 @@ const partializeState = (state: DeepBraceState): PersistedDeepBraceState => ({
   shortcutModifiers: state.shortcutModifiers,
   tabs: state.tabs.map(prepareTabForStorage),
   activeTabId: state.activeTabId,
+  isFocusMode: state.isFocusMode,
   codeFont: state.codeFont,
   isCodeBold: state.isCodeBold,
   isCodeItalic: state.isCodeItalic,
   indentSize: state.indentSize,
   treeTheme: state.treeTheme,
   shouldWrap: state.shouldWrap,
-  shouldShowFullLongStrings: state.shouldShowFullLongStrings,
   treeSearchPosition: state.treeSearchPosition,
 });
 
@@ -149,13 +159,14 @@ export const useStore = create<DeepBraceState>()(
         if (isShortcutModifiers(shortcutModifiers)) set({ shortcutModifiers });
       },
       isDark: getInitialIsDark(),
+      isFocusMode: true,
+      toggleFocusMode: () => set(state => ({ isFocusMode: !state.isFocusMode })),
       codeFont: DEFAULT_CODE_FONT,
       isCodeBold: false,
       isCodeItalic: false,
       indentSize: DEFAULT_INDENT_SIZE,
       treeTheme: DEFAULT_TREE_THEME,
       shouldWrap: DEFAULT_TREE_VIEW_STATE.shouldWrap,
-      shouldShowFullLongStrings: true,
       treeSearchPosition: null,
       toggleTheme: () => {
         const isDark = !get().isDark;
@@ -183,9 +194,6 @@ export const useStore = create<DeepBraceState>()(
       toggleWrap: () => {
         set(state => ({ shouldWrap: !state.shouldWrap }));
       },
-      setShouldShowFullLongStrings: shouldShowFullLongStrings => {
-        set({ shouldShowFullLongStrings });
-      },
       setTreeSearchPosition: treeSearchPosition => {
         set({ treeSearchPosition });
       },
@@ -194,14 +202,10 @@ export const useStore = create<DeepBraceState>()(
 
       resetAll: async () => {
         get().cancelPendingParses();
-        // 先冻结当前滚动元素；重挂载卸载旧编辑器时，清理回调不得写回旧位置。
-        void captureActiveTabScrollPositions();
-        // 内存缓存必须在 set 触发重挂载前同步清空；方法内部会等待旧数据落盘后再清库。
-        const clearPersistence = Promise.all([
-          clearTabScrollPositions(),
-          clearPanelLayoutStorage(),
-        ]);
-        applyTheme(false);
+        captureActiveTabScrollPositions();
+        replaceTabScrollPositions();
+        const didSaveLayout = restorePanelLayoutSnapshot(null);
+        const didSaveTheme = applyTheme(false);
         applyCodeFont(DEFAULT_CODE_FONT);
         applyCodeStyle(false, false);
         const tabs = createDefaultTabs(SAMPLE).map(tab =>
@@ -212,29 +216,25 @@ export const useStore = create<DeepBraceState>()(
           activeTabId: INITIAL_TAB_ID,
           shortcutModifiers: DEFAULT_SHORTCUT_MODIFIERS,
           isDark: false,
+          isFocusMode: true,
           codeFont: DEFAULT_CODE_FONT,
           isCodeBold: false,
           isCodeItalic: false,
           indentSize: DEFAULT_INDENT_SIZE,
           treeTheme: DEFAULT_TREE_THEME,
           shouldWrap: DEFAULT_TREE_VIEW_STATE.shouldWrap,
-          shouldShowFullLongStrings: true,
           treeSearchPosition: null,
           resetEpoch: state.resetEpoch + 1,
         }));
-        await Promise.all([clearPersistence, appStateStorage.flush()]);
+        return (await appStateStorage.flush()) && didSaveLayout && didSaveTheme;
       },
 
       restoreResetSnapshot: async snapshot => {
         get().cancelPendingParses();
-        // 先冻结重置后的工作区，再按顺序恢复快照，避免异步清理覆盖撤销数据。
-        void captureActiveTabScrollPositions();
-        // 先同步恢复内存缓存，再重挂载工作区；IndexedDB 写入沿同一队列异步完成。
-        const restorePersistence = Promise.all([
-          restoreTabScrollSnapshot(snapshot.scroll),
-          restorePanelLayoutSnapshot(snapshot.splitLayout),
-        ]);
-        applyTheme(snapshot.isDark);
+        captureActiveTabScrollPositions();
+        replaceTabScrollPositions(snapshot.scroll);
+        const didSaveLayout = restorePanelLayoutSnapshot(snapshot.splitLayout);
+        const didSaveTheme = applyTheme(snapshot.isDark);
         applyCodeFont(snapshot.codeFont);
         applyCodeStyle(snapshot.isCodeBold, snapshot.isCodeItalic);
         set(state => ({
@@ -242,18 +242,18 @@ export const useStore = create<DeepBraceState>()(
           shortcutModifiers: snapshot.shortcutModifiers,
           activeTabId: snapshot.activeTabId,
           isDark: snapshot.isDark,
+          isFocusMode: snapshot.isFocusMode,
           codeFont: snapshot.codeFont,
           isCodeBold: snapshot.isCodeBold,
           isCodeItalic: snapshot.isCodeItalic,
           indentSize: snapshot.indentSize,
           treeTheme: snapshot.treeTheme,
           shouldWrap: snapshot.shouldWrap,
-          shouldShowFullLongStrings: snapshot.shouldShowFullLongStrings,
           treeSearchPosition: snapshot.treeSearchPosition,
           resetEpoch: state.resetEpoch + 1,
         }));
         if (snapshot.tabs.some(tab => tab.isDirty || tab.isParsing)) get().bootstrap();
-        await Promise.all([restorePersistence, appStateStorage.flush()]);
+        return (await appStateStorage.flush()) && didSaveLayout && didSaveTheme;
       },
     }),
     {
@@ -280,6 +280,13 @@ export const useStore = create<DeepBraceState>()(
     },
   ),
 );
+
+// persist 在 set 的同步订阅结束后序列化，确保旧滚动锚点和新正文不会分别落盘。
+useStore.subscribe((state, previous) => {
+  if (state.tabs !== previous.tabs) {
+    syncScrollTabs(state.tabs, useStore.persist.hasHydrated() ? previous.tabs : []);
+  }
+});
 
 export const selectActiveTab = (state: DeepBraceState) => getActiveTab(state);
 

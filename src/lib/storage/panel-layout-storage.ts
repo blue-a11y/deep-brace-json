@@ -1,93 +1,69 @@
 import type { PanelGroupStorage } from 'react-resizable-panels';
-import {
-  deleteIndexedDbValue,
-  getIndexedDbValue,
-  INDEXED_DB_STORES,
-  reportIndexedDbFailure,
-} from './indexed-db-storage';
+import { WORKSPACE_PANEL_LAYOUT_KEY } from '../layout/panel-layout-config';
+import { enqueueWorkspaceWrite, getIndexedDbValue, INDEXED_DB_STORES } from './indexed-db-storage';
 import { getSplitLayoutStorageKey, readPanelLayout, writePanelLayout } from './storage';
 
 const PANEL_GROUP_STORAGE_KEY = getSplitLayoutStorageKey();
-const panelLayoutValues = new Map<string, string>();
-let hasReportedStorageFailure = false;
+let currentLayout: string | null = null;
 
-const savePanelLayout = (value: string | null) => {
-  const didSave = writePanelLayout(value);
-  if (!didSave && !hasReportedStorageFailure && typeof window !== 'undefined') {
-    hasReportedStorageFailure = true;
-    console.warn('分栏宽度保存不可用，当前页面仅临时记忆。');
-  }
-  return didSave;
+const isValidLayout = (value: unknown) => {
+  if (!value || typeof value !== 'object' || !(WORKSPACE_PANEL_LAYOUT_KEY in value)) return false;
+  const group = (value as Record<string, unknown>)[WORKSPACE_PANEL_LAYOUT_KEY];
+  if (!group || typeof group !== 'object' || !('layout' in group)) return false;
+  const sizes = group.layout;
+  return (
+    Array.isArray(sizes) &&
+    sizes.length === 2 &&
+    sizes.every(size => Number.isFinite(size) && size > 0) &&
+    Number.isFinite(sizes[0] + sizes[1])
+  );
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const hasValidLayout = (serialized: string | null) => {
+  if (!serialized) return false;
+  try {
+    return isValidLayout(JSON.parse(serialized));
+  } catch {
+    return false;
+  }
+};
 
 export const hydratePanelLayoutStorage = async () => {
-  const saved = readPanelLayout();
-  if (saved !== null) {
-    try {
-      if (isRecord(JSON.parse(saved))) {
-        panelLayoutValues.set(PANEL_GROUP_STORAGE_KEY, saved);
-        return;
-      }
-    } catch {
-      /* 非法记录使用旧布局或默认布局。 */
-    }
+  let legacy: unknown;
+  try {
+    legacy = await getIndexedDbValue<unknown>(
+      INDEXED_DB_STORES.panelLayout,
+      PANEL_GROUP_STORAGE_KEY,
+    );
+  } finally {
+    // 即使旧库不可读，也要使用骨架首帧对应的本地分栏。
+    const saved = readPanelLayout();
+    currentLayout = hasValidLayout(saved) ? saved : null;
   }
-  // 旧版本仅在 IndexedDB 保存布局；写入新来源成功后再移除旧记录。
-  const layouts = await getIndexedDbValue<Record<string, unknown>>(
-    INDEXED_DB_STORES.panelLayout,
-    PANEL_GROUP_STORAGE_KEY,
-  );
-  if (isRecord(layouts)) {
-    const serialized = JSON.stringify(layouts);
-    panelLayoutValues.set(PANEL_GROUP_STORAGE_KEY, serialized);
-    if (savePanelLayout(serialized)) {
-      await deleteIndexedDbValue(INDEXED_DB_STORES.panelLayout, PANEL_GROUP_STORAGE_KEY);
-    }
+  if (legacy === null) return;
+  if (!currentLayout) {
+    if (!isValidLayout(legacy)) return;
+    currentLayout = JSON.stringify(legacy);
+    if (!writePanelLayout(currentLayout)) return;
   }
+  // 上次迁移若在写入新来源后中断，重试删除旧记录。
+  await enqueueWorkspaceWrite(transaction => {
+    transaction.objectStore(INDEXED_DB_STORES.panelLayout).delete(PANEL_GROUP_STORAGE_KEY);
+  });
 };
 
 export const panelLayoutStorage: PanelGroupStorage = {
-  getItem: name => panelLayoutValues.get(name) ?? null,
+  getItem: name => (name === PANEL_GROUP_STORAGE_KEY ? currentLayout : null),
   setItem: (name, value) => {
-    panelLayoutValues.set(name, value);
-    try {
-      const layouts = JSON.parse(value);
-      if (!isRecord(layouts)) throw new Error('分栏布局不是有效对象');
-      savePanelLayout(value);
-    } catch (error) {
-      reportIndexedDbFailure(error);
-    }
+    if (name !== PANEL_GROUP_STORAGE_KEY || !hasValidLayout(value)) return;
+    currentLayout = value;
+    writePanelLayout(value);
   },
 };
 
-export const capturePanelLayoutSnapshot = () =>
-  panelLayoutValues.get(PANEL_GROUP_STORAGE_KEY) ?? null;
+export const capturePanelLayoutSnapshot = () => currentLayout;
 
-export const clearPanelLayoutStorage = async () => {
-  panelLayoutValues.delete(PANEL_GROUP_STORAGE_KEY);
-  savePanelLayout(null);
-  try {
-    await deleteIndexedDbValue(INDEXED_DB_STORES.panelLayout, PANEL_GROUP_STORAGE_KEY);
-  } catch (error) {
-    reportIndexedDbFailure(error);
-  }
-};
-
-export const restorePanelLayoutSnapshot = async (snapshot: string | null) => {
-  if (snapshot === null) {
-    await clearPanelLayoutStorage();
-    return;
-  }
-
-  panelLayoutValues.set(PANEL_GROUP_STORAGE_KEY, snapshot);
-  try {
-    const layouts = JSON.parse(snapshot);
-    if (!isRecord(layouts)) throw new Error('分栏布局不是有效对象');
-    savePanelLayout(snapshot);
-  } catch (error) {
-    reportIndexedDbFailure(error);
-  }
+export const restorePanelLayoutSnapshot = (snapshot: string | null) => {
+  currentLayout = snapshot;
+  return writePanelLayout(snapshot);
 };

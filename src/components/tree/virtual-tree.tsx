@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { LARGE_VALUE_PREVIEW_LENGTH } from '../../lib/parse/large-document';
+import type { ParseResult } from '../../lib/parse/parse';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
 import {
   bindVirtualTreeTabScrollPosition,
@@ -16,11 +16,10 @@ import type { TreePathMenuTarget } from './tree-path-menu';
 
 type VirtualTreeProps = {
   tabId: string;
-  data: unknown;
+  result: Extract<ParseResult, { ok: true }>;
   collapsed: Set<string>;
   touched: Set<string>;
   shouldWrap: boolean;
-  shouldShowFullLongStrings: boolean;
   indent: number;
   theme: string;
   paletteKey: string;
@@ -38,13 +37,17 @@ const measuredRowSizes = new WeakMap<
   { config: string; sizes: ReadonlyMap<string | number | bigint, number> }
 >();
 
+const measuredWidths = new WeakMap<
+  object,
+  { config: string; collapsed: Set<string>; width: number }
+>();
+
 export const VirtualTree = ({
   tabId,
-  data,
+  result,
   collapsed,
   touched,
   shouldWrap,
-  shouldShowFullLongStrings,
   indent,
   theme,
   paletteKey,
@@ -56,6 +59,7 @@ export const VirtualTree = ({
   searchOptions,
   onOpenPathMenu,
 }: VirtualTreeProps) => {
+  const { data } = result;
   const elementRef = useRef<HTMLDivElement>(null);
   const bindingRef = useRef<ReturnType<typeof bindVirtualTreeTabScrollPosition> | null>(null);
   const shouldStickToEndRef = useRef(false);
@@ -64,7 +68,7 @@ export const VirtualTree = ({
   const codeFont = useStore(state => state.codeFont);
   const isCodeBold = useStore(state => state.isCodeBold);
   const isCodeItalic = useStore(state => state.isCodeItalic);
-  const measurementConfig = `${shouldWrap}:${codeFont}:${isCodeBold}:${isCodeItalic}:${indent}:${shouldShowFullLongStrings}`;
+  const measurementConfig = `${shouldWrap}:${codeFont}:${isCodeBold}:${isCodeItalic}:${indent}`;
   const rows = useMemo(
     () => buildTreeRows(data, collapsed, forcedOpenPaths),
     [data, collapsed, forcedOpenPaths],
@@ -117,20 +121,34 @@ export const VirtualTree = ({
     pendingAnchorRef.current = null;
     bindingRef.current?.interrupt();
   }, []);
-  // 不换行时为完整逻辑列表保留宽度，避免横向滚动范围随纵向视口收缩。
-  const contentWidth = useMemo(() => {
-    if (shouldWrap) return undefined;
-    let width = 0;
-    for (const row of rows) {
-      const valueLength =
-        typeof row.value === 'string'
-          ? JSON.stringify(row.value.slice(0, LARGE_VALUE_PREVIEW_LENGTH)).length + 24
-          : 32;
-      const characters = Math.min(row.label?.length ?? 0, LARGE_VALUE_PREVIEW_LENGTH) + valueLength;
-      width = Math.max(width, row.depth * (20 + indent) + characters * 9 + 100);
+  // 字符数无法精确估算中文和转义序列。保留已渲染行的实际溢出宽度，
+  // 避免最长行移出虚拟窗口后浏览器截断 scrollLeft。
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    const container = element?.firstElementChild;
+    if (!element || !(container instanceof HTMLElement)) return;
+    const saved = measuredWidths.get(result);
+    container.style.minWidth = '';
+    if (shouldWrap) return;
+    if (saved?.config === measurementConfig && saved.collapsed === collapsed) {
+      container.style.minWidth = `${saved.width}px`;
+    } else if (!bindingRef.current) {
+      // 刷新时最长行可能尚未挂载。读取当前文档实测的内容宽度，避免随新视口放大。
+      const position = getSavedTreeScrollPosition(tabId);
+      if (!position?.left || !position.scrollWidth) return;
+      const style = getComputedStyle(element);
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      container.style.minWidth = `${Math.max(0, position.scrollWidth - padding)}px`;
     }
-    return `max(100%, ${width}px)`;
-  }, [rows, shouldWrap, indent]);
+  }, [tabId, result, measurementConfig, collapsed, shouldWrap]);
+  useLayoutEffect(() => {
+    const container = elementRef.current?.firstElementChild;
+    if (shouldWrap || !(container instanceof HTMLElement)) return;
+    const width = container.scrollWidth;
+    if (width <= container.clientWidth) return;
+    container.style.minWidth = `${width}px`;
+    measuredWidths.set(result, { config: measurementConfig, collapsed, width });
+  });
   const currentRef = useRef({ rows, indices, virtualizer });
   const pendingAnchorRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -207,7 +225,7 @@ export const VirtualTree = ({
       binding();
       bindingRef.current = null;
     };
-  }, [tabId]);
+  }, [tabId, result]);
 
   const previousMeasurementConfigRef = useRef(measurementConfig);
   useLayoutEffect(() => {
@@ -260,7 +278,7 @@ export const VirtualTree = ({
       <div
         ref={elementRef}
         role="region"
-        aria-label="树形预览内容"
+        aria-label="预览内容"
         aria-keyshortcuts={`${getAriaShortcut('scrollTreeTop')} ${getAriaShortcut('scrollTreeBottom')}`}
         tabIndex={0}
         onWheel={() => {
@@ -286,7 +304,7 @@ export const VirtualTree = ({
         data-tree-theme={theme}
         style={style}
       >
-        <div ref={virtualizer.containerRef} style={{ position: 'relative', width: contentWidth }}>
+        <div ref={virtualizer.containerRef} className="relative w-full">
           {virtualizer.getVirtualItems().map(item => {
             const row = rows[item.index];
             return (
@@ -329,7 +347,6 @@ export const VirtualTree = ({
                     collapsed={collapsed}
                     touched={touched}
                     onToggle={onToggle}
-                    shouldShowFullLongStrings={shouldShowFullLongStrings}
                     indent={indent}
                     isVirtualRow
                     forcedOpenPaths={forcedOpenPaths}

@@ -1,9 +1,9 @@
 /** 瞬时 UI 命令，不进入持久化状态；组件负责本地弹层与编辑器焦点。 */
 export type WorkspaceCommand =
   | 'toggleEditorFocus'
+  | 'focusActiveTab'
   | 'renameTab'
   | 'openTheme'
-  | 'openSettings'
   | 'openShortcuts'
   | 'toggleTreeSearch'
   | 'copyTree'

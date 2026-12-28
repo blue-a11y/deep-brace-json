@@ -4,6 +4,8 @@ import './index.css';
 import App from './app.tsx';
 import { waitForWorkspaceStyles } from './lib/layout/workspace-styles';
 import { hydratePanelLayoutStorage } from './lib/storage/panel-layout-storage';
+import { removeLegacyTabGuide } from './lib/storage/storage';
+import { reportStorageIssue } from './lib/storage/storage-status';
 import { hydrateTabScrollStorage } from './lib/storage/tab-scroll';
 import { applyCodeFont, applyCodeStyle, applyTheme, useStore } from './store/use-store';
 
@@ -16,18 +18,25 @@ const renderApp = () => {
 };
 
 const initializeApp = async () => {
-  const [, hydrationResults] = await Promise.all([
+  removeLegacyTabGuide();
+  await Promise.all([
     waitForWorkspaceStyles(),
-    Promise.allSettled([
-      useStore.persist.rehydrate(),
-      hydratePanelLayoutStorage(),
-      hydrateTabScrollStorage(),
-    ]),
+    Promise.resolve(useStore.persist.rehydrate()).then(async () => {
+      const { isFocusMode, tabs } = useStore.getState();
+      document
+        .querySelector('.startup-shell')
+        ?.dispatchEvent(
+          new CustomEvent('workspace-layout', { detail: { isFocusMode, tabCount: tabs.length } }),
+        );
+      const results = await Promise.allSettled([
+        hydratePanelLayoutStorage(),
+        hydrateTabScrollStorage(),
+      ]);
+      for (const result of results) {
+        if (result.status === 'rejected') reportStorageIssue('database', result.reason);
+      }
+    }),
   ]);
-  const rejectedHydration = hydrationResults.find(result => result.status === 'rejected');
-  if (rejectedHydration?.status === 'rejected') {
-    console.warn('持久化状态恢复失败，已使用默认状态启动。', rejectedHydration.reason);
-  }
   applyTheme(useStore.getState().isDark);
   applyCodeFont(useStore.getState().codeFont);
   applyCodeStyle(useStore.getState().isCodeBold, useStore.getState().isCodeItalic);

@@ -41,17 +41,14 @@ export const updateJsonTab = (
   updater: (tab: JsonTab) => JsonTab,
 ): JsonTab[] => tabs.map(tab => (tab.id === id ? updater(tab) : tab));
 
-export const applyParseResult = (tab: JsonTab, result: ParseResult): JsonTab =>
-  result.ok
-    ? {
-        ...tab,
-        result,
-        isDirty: false,
-        isParsing: false,
-        collapsed: new Set<string>(),
-        touched: new Set<string>(),
-      }
-    : { ...tab, result, isDirty: false, isParsing: false };
+export const applyParseResult = (tab: JsonTab, result: ParseResult): JsonTab => ({
+  ...tab,
+  result,
+  isDirty: false,
+  isParsing: false,
+  collapsed: new Set<string>(),
+  touched: new Set<string>(),
+});
 
 export const getNextTabTitle = (tabs: JsonTab[]): string => {
   const maxIndex = tabs.reduce((max, tab) => {
@@ -77,8 +74,8 @@ export const restoreJsonTab = (value: unknown, index: number): JsonTab => {
     typeof stored.hasCustomTitle === 'boolean' ? stored.hasCustomTitle : !/^JSON \d+$/.test(title);
   return {
     ...createJsonTab(input, title, id, hasCustomTitle),
-    collapsed: restoreStringKeySet(stored.collapsed),
-    touched: restoreStringKeySet(stored.touched),
+    collapsed: input.trim() ? restoreStringKeySet(stored.collapsed) : new Set<string>(),
+    touched: input.trim() ? restoreStringKeySet(stored.touched) : new Set<string>(),
   };
 };
 

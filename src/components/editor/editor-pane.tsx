@@ -24,7 +24,6 @@ import {
   placeholder,
   rectangularSelection,
 } from '@codemirror/view';
-import { Button } from '@heroui/react';
 import { Braces, FileJson, Minimize2, Package, PackageOpen } from 'lucide-react';
 import { EDITOR_BLUR_SHORTCUT } from '../../lib/shortcuts/shortcuts';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
@@ -32,8 +31,7 @@ import { bindEditorTabScrollPosition } from '../../lib/storage/tab-scroll';
 import { getCodeMirrorTheme } from '../../lib/theme/cm-theme';
 import { useWorkspaceCommand } from '../../lib/workspace/use-workspace-command';
 import { selectActiveTab, useStore } from '../../store/use-store';
-import { Tip } from '../shared/tip';
-import { ShortcutHint } from '../shortcuts/shortcut-hint';
+import { PaneAction } from '../shared/pane-action';
 
 /** 与 TreeView 同款 chevron:默认 ⌄/› 字形墨迹偏行底,换 SVG 在 24px 行内精确居中 */
 const FOLD_MARKER_SVG =
@@ -45,7 +43,8 @@ const JSON_FOLD_GUTTER = foldGutter({
   markerDOM: isOpen => {
     const marker = document.createElement('span');
     marker.className = 'cm-fold-marker';
-    marker.title = isOpen ? '折叠' : '展开';
+    marker.setAttribute('role', 'img');
+    marker.setAttribute('aria-label', isOpen ? '折叠' : '展开');
     marker.innerHTML = isOpen ? CHEVRON_DOWN_SVG : CHEVRON_RIGHT_SVG;
     return marker;
   },
@@ -82,7 +81,7 @@ const JSON_EDITOR_EXTENSIONS = [
 ];
 
 export const EditorPane = () => {
-  const { getAriaShortcut, getShortcutRef } = useShortcutLabels();
+  const { getAriaShortcut } = useShortcutLabels();
   const focusShortcut = getAriaShortcut('toggleEditorFocus');
   const themeCompartment = useMemo(() => new Compartment(), []);
   const shortcutCompartment = useMemo(() => new Compartment(), []);
@@ -242,88 +241,34 @@ export const EditorPane = () => {
         <FileJson size={13} className="shrink-0" />
         <span className="shrink-0 font-medium">编辑器</span>
         <div className="panel-header-actions ml-auto flex min-w-0 flex-wrap justify-end gap-2">
-          <Tip
-            ariaKeyShortcuts={getAriaShortcut('format')}
-            label={<ShortcutHint shortcut="format">格式化 · JSON5 → 标准 JSON</ShortcutHint>}
-          >
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts={getAriaShortcut('format')}
-              ref={getShortcutRef('format')}
-              onPress={handleFormat}
-            >
-              <Braces
-                size={14}
-                key={formatPulse}
-                className={formatPulse > 0 ? 'icon-feedback-format' : undefined}
-              />
-              <span className="pane-action-label">格式化</span>
-            </Button>
-          </Tip>
-          <Tip
-            ariaKeyShortcuts={getAriaShortcut('minify')}
-            label={<ShortcutHint shortcut="minify">压缩为单行</ShortcutHint>}
-          >
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts={getAriaShortcut('minify')}
-              ref={getShortcutRef('minify')}
-              onPress={handleMinify}
-            >
-              <Minimize2
-                size={14}
-                key={minifyPulse}
-                className={minifyPulse > 0 ? 'icon-feedback-minify' : undefined}
-              />
-              <span className="pane-action-label">压缩</span>
-            </Button>
-          </Tip>
-          <Tip
-            ariaKeyShortcuts={getAriaShortcut('escape')}
-            label={
-              <ShortcutHint shortcut="escape">
-                转义 · 包成 JSON 字符串字面量，可反复叠加
-              </ShortcutHint>
-            }
-          >
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts={getAriaShortcut('escape')}
-              ref={getShortcutRef('escape')}
-              onPress={handleEscape}
-            >
-              <Package
-                size={14}
-                key={escapePulse}
-                className={escapePulse > 0 ? 'icon-feedback-wrap' : undefined}
-              />
-              <span className="pane-action-label">转义</span>
-            </Button>
-          </Tip>
-          <Tip
-            ariaKeyShortcuts={getAriaShortcut('unescape')}
-            label={
-              <ShortcutHint shortcut="unescape">反转义 · 剥开一层转义，可反复点击</ShortcutHint>
-            }
-          >
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-keyshortcuts={getAriaShortcut('unescape')}
-              ref={getShortcutRef('unescape')}
-              onPress={handleUnescape}
-            >
-              <PackageOpen
-                size={14}
-                key={unescapePulse}
-                className={unescapePulse > 0 ? 'icon-feedback-unwrap' : undefined}
-              />
-              <span className="pane-action-label">反转义</span>
-            </Button>
-          </Tip>
+          <PaneAction shortcut="format" label="格式化" onPress={handleFormat}>
+            <Braces
+              size={14}
+              key={formatPulse}
+              className={formatPulse > 0 ? 'icon-feedback-format' : undefined}
+            />
+          </PaneAction>
+          <PaneAction shortcut="minify" label="压缩" onPress={handleMinify}>
+            <Minimize2
+              size={14}
+              key={minifyPulse}
+              className={minifyPulse > 0 ? 'icon-feedback-minify' : undefined}
+            />
+          </PaneAction>
+          <PaneAction shortcut="escape" label="转义" onPress={handleEscape}>
+            <Package
+              size={14}
+              key={escapePulse}
+              className={escapePulse > 0 ? 'icon-feedback-wrap' : undefined}
+            />
+          </PaneAction>
+          <PaneAction shortcut="unescape" label="反转义" onPress={handleUnescape}>
+            <PackageOpen
+              size={14}
+              key={unescapePulse}
+              className={unescapePulse > 0 ? 'icon-feedback-unwrap' : undefined}
+            />
+          </PaneAction>
         </div>
       </div>
       <div className="min-h-0 flex-1">

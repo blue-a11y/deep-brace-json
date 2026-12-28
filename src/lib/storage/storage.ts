@@ -1,6 +1,15 @@
-import { PANEL_LAYOUT_STORAGE_KEY, STORAGE_KEYS } from './storage-keys.js';
+import { LEGACY_TAB_GUIDE_KEY, PANEL_LAYOUT_STORAGE_KEY, STORAGE_KEYS } from './storage-keys.js';
+import { getStorageIssue, reportStorageIssue } from './storage-status';
 
 export { STORAGE_KEYS } from './storage-keys.js';
+
+export const removeLegacyTabGuide = () => {
+  try {
+    window.localStorage.removeItem(LEGACY_TAB_GUIDE_KEY);
+  } catch {
+    // 浏览器禁止访问时跳过清理，不能影响工作区启动。
+  }
+};
 
 export const readColorMode = (): 'light' | 'dark' | null => {
   try {
@@ -12,11 +21,12 @@ export const readColorMode = (): 'light' | 'dark' | null => {
 };
 
 export const writeColorMode = (isDark: boolean) => {
+  if (getStorageIssue() === 'conflict') return false;
   try {
     window.localStorage.setItem(STORAGE_KEYS.colorMode, isDark ? 'dark' : 'light');
     return true;
   } catch {
-    // 禁用存储时继续使用内存主题，不影响骨架和工作区启动。
+    reportStorageIssue('preferences');
     return false;
   }
 };
@@ -37,28 +47,13 @@ export const readPanelLayout = () => {
 };
 
 export const writePanelLayout = (layout: string | null) => {
+  if (getStorageIssue() === 'conflict') return false;
   try {
     if (layout === null) window.localStorage.removeItem(PANEL_LAYOUT_STORAGE_KEY);
     else window.localStorage.setItem(PANEL_LAYOUT_STORAGE_KEY, layout);
     return true;
   } catch {
-    return false;
-  }
-};
-
-export const isTabGuideDismissed = () => {
-  try {
-    return window.localStorage.getItem(STORAGE_KEYS.tabGuideDismissed) === 'true';
-  } catch {
-    return false;
-  }
-};
-
-export const dismissTabGuide = () => {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.tabGuideDismissed, 'true');
-    return true;
-  } catch {
+    reportStorageIssue('preferences');
     return false;
   }
 };

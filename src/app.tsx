@@ -45,7 +45,9 @@ const App = () => {
   }, [bootstrap]);
 
   // 主题同步到 <html>（切换时 store 已即时应用，这里兜底首帧与恢复）
-  useEffect(() => applyTheme(isDark), [isDark]);
+  useEffect(() => {
+    applyTheme(isDark);
+  }, [isDark]);
 
   // 代码字体同步到 <html>，供 CodeMirror、树形预览和错误内容共享。
   useEffect(() => applyCodeFont(codeFont), [codeFont]);
@@ -71,8 +73,7 @@ const App = () => {
     }
   };
 
-  const paneClass =
-    'workspace-pane-shadow h-full overflow-hidden rounded-2xl bg-white dark:bg-foreground/5';
+  const paneClass = 'h-full overflow-hidden rounded-2xl bg-white dark:bg-foreground/5';
   const editorPane = (
     <div key={`${activeTabId}-editor`} data-workspace-pane="editor" className={paneClass}>
       <EditorPane />
@@ -114,7 +115,7 @@ const App = () => {
                 {editorPane}
               </Panel>
               <PanelResizeHandle
-                aria-label="调整编辑器与树形预览宽度"
+                aria-label="调整编辑器与预览宽度"
                 className="group flex w-2 items-center justify-center outline-none"
                 onDragging={isDragging => {
                   isPanelDraggingRef.current = isDragging;
@@ -138,7 +139,7 @@ const App = () => {
               />
             </PanelGroup>
           ) : (
-            <main key={activeTabId} className="flex min-h-0 flex-1 flex-col gap-3">
+            <main key={activeTabId} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
               <div className="min-h-[240px] flex-1">{editorPane}</div>
               <div className="min-h-[240px] flex-1">{previewPane}</div>
             </main>

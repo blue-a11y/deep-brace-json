@@ -18,6 +18,7 @@ import {
   clampTreeSearchPosition,
   type TreeSearchPosition,
 } from '../../lib/tree/tree-search-position';
+import { TruncatedText } from '../shared/truncated-text';
 
 const SCOPE_OPTIONS: { value: TreeSearchScope; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -387,17 +388,13 @@ export const TreeSearchBar = ({
             <CaseSensitive size={16} />
           </SearchOptionButton>
           <div className="tree-search-result-controls">
-            <span
+            <TruncatedText
               role="status"
-              title={
-                total > navigableCount
-                  ? `结果过多，仅导航前 ${navigableCount} 项`
-                  : resultText || undefined
-              }
-              className={`tree-search-status max-w-20 min-w-0 shrink-0 truncate text-xs tabular-nums ${status === 'error' ? 'text-red-500' : 'text-zinc-500 dark:text-zinc-400'}`}
+              title={total > navigableCount ? `结果过多，仅导航前 ${navigableCount} 项` : undefined}
+              className={`tree-search-status max-w-20 min-w-0 shrink-0 text-xs tabular-nums ${status === 'error' ? 'text-red-500' : 'text-zinc-500 dark:text-zinc-400'}`}
             >
               {resultText}
-            </span>
+            </TruncatedText>
             <SearchNavigation
               className="tree-search-mobile-navigation"
               isDisabled={navigableCount === 0}

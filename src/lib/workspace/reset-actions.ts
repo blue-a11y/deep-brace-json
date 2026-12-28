@@ -8,10 +8,11 @@ const RESET_TOAST_TIMEOUT = 8000;
 
 /** 重置全部数据并弹出可撤销的 Toast;撤销窗口内可完整恢复重置前的
    标签页、偏好、滚动位置与分栏布局(根容器 key 变化驱动整树重挂载) */
-export const resetAllWithUndo = () => {
+export const resetAllWithUndo = async () => {
   const {
     tabs,
     activeTabId,
+    isFocusMode,
     isDark,
     codeFont,
     isCodeBold,
@@ -19,7 +20,6 @@ export const resetAllWithUndo = () => {
     indentSize,
     treeTheme,
     shouldWrap,
-    shouldShowFullLongStrings,
     treeSearchPosition,
     shortcutModifiers,
   } = useStore.getState();
@@ -29,6 +29,7 @@ export const resetAllWithUndo = () => {
     shortcutModifiers,
     tabs,
     activeTabId,
+    isFocusMode,
     isDark,
     codeFont,
     isCodeBold,
@@ -36,23 +37,26 @@ export const resetAllWithUndo = () => {
     indentSize,
     treeTheme,
     shouldWrap,
-    shouldShowFullLongStrings,
     treeSearchPosition,
     scroll: captureTabScrollSnapshot(),
     splitLayout: capturePanelLayoutSnapshot(),
   };
 
-  // 不用 flushSync:整树重挂载较重,同步渲染会卡住点击响应,交给 React 正常调度
-  const resetPromise = useStore.getState().resetAll();
+  toast.clear();
+  const pending = useStore.getState().resetAll();
+  const epoch = useStore.getState().resetEpoch;
+  const didSave = await pending;
+  if (useStore.getState().resetEpoch !== epoch) return;
 
-  let toastKey = '';
-  const handleUndo = () => {
-    void resetPromise.then(async () => {
-      await useStore.getState().restoreResetSnapshot(snapshot);
-      toast.close(toastKey);
-    });
+  const handleUndo = async () => {
+    if (useStore.getState().resetEpoch !== epoch) return;
+    toast.clear();
+    const didRestore = await useStore.getState().restoreResetSnapshot(snapshot);
+    if (!didRestore) toast.warning('已在本页撤销，未能完整保存');
   };
-  toastKey = toast('已重置全部数据', {
+  toast(didSave ? '已重置全部数据' : '重置未能完整保存', {
+    variant: didSave ? 'default' : 'warning',
+    description: didSave ? undefined : '刷新后可能恢复旧数据，请先保留需要的内容。',
     actionProps: {
       children: '撤销',
       className: 'tab-close-toast-action h-7 rounded-lg px-3 text-xs',

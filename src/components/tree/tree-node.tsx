@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { Tooltip } from '@heroui/react';
 import { ArrowRight, ChevronRight } from 'lucide-react';
@@ -22,7 +23,7 @@ import {
   type TreeSearchOptions,
 } from '../../lib/tree/tree-search';
 import { useStore } from '../../store/use-store';
-import { Tip } from '../shared/tip';
+import { useOverflowTooltip } from '../shared/use-overflow-tooltip';
 import { TreeActionButton } from './tree-action-button';
 import { TreeCopyButton } from './tree-copy-button';
 import type { TreePathMenuTarget } from './tree-path-menu';
@@ -102,13 +103,9 @@ const LinkedText = ({
 
 const LeafValue = ({
   value,
-  shouldShowFullLongStrings,
-  isLargeDocument = false,
   highlightOptions,
 }: {
   value: unknown;
-  shouldShowFullLongStrings: boolean;
-  isLargeDocument?: boolean;
   highlightOptions?: TreeSearchOptions;
 }) => {
   if (value === null) {
@@ -128,53 +125,18 @@ const LeafValue = ({
   }
   switch (typeof value) {
     case 'string': {
-      const stringValue = value as string;
-      if (isLargeDocument && stringValue.length > LARGE_VALUE_PREVIEW_LENGTH) {
-        const previewString = JSON.stringify(
-          stringValue.slice(0, LARGE_VALUE_PREVIEW_LENGTH),
-        ).slice(1, -1);
-        return (
-          <span
-            className="tree-token-string break-all"
-            title="大文档仅预览前 500 字符；编辑器与复制保留完整内容"
-          >
-            &quot;
-            <LinkedText
-              originalText={stringValue}
-              displayedText={previewString}
-              ranges={getHighlightRanges(previewString, highlightOptions)}
-            />
-            &quot;…（共 {stringValue.length} 字符）
-          </span>
-        );
-      }
       // 转义显示：内嵌引号、换行等以 JSON 形式可见
-      const escapedString = JSON.stringify(stringValue).slice(1, -1);
-      const isLong = escapedString.length > 120;
-      const displayedString =
-        shouldShowFullLongStrings || !isLong ? escapedString : `${escapedString.slice(0, 120)}…`;
-      const renderedValue = (
+      const escapedString = JSON.stringify(value).slice(1, -1);
+      return (
         <span className="tree-token-string break-all">
           &quot;
           <LinkedText
-            originalText={stringValue}
-            displayedText={displayedString}
-            ranges={getHighlightRanges(displayedString, highlightOptions)}
+            originalText={value}
+            displayedText={escapedString}
+            ranges={getHighlightRanges(escapedString, highlightOptions)}
           />
           &quot;
         </span>
-      );
-      if (shouldShowFullLongStrings || !isLong) return renderedValue;
-      return (
-        <Tip
-          label={
-            <span className="code-text-style -mr-2 block max-h-[min(50dvh,24rem)] max-w-md overflow-y-auto overscroll-contain break-all pr-px text-justify font-mono [text-justify:inter-character]">
-              {escapedString}
-            </span>
-          }
-        >
-          {renderedValue}
-        </Tip>
       );
     }
     case 'boolean':
@@ -194,20 +156,20 @@ const LeafValue = ({
 /* ---------- key 标签：属性名 / 数组索引 ---------- */
 
 const KeyTooltipTrigger = ({
+  textRef,
   label,
   displayed,
   hasPreviewEllipsis,
   highlightOptions,
 }: {
+  textRef: RefObject<HTMLSpanElement | null>;
   label: string;
   displayed: string;
   hasPreviewEllipsis: boolean;
   highlightOptions?: TreeSearchOptions;
 }) => {
   const href = getWebUrl(label);
-  const spanRef = useRef<HTMLSpanElement>(null);
-  const linkRef = useRef<HTMLAnchorElement>(null);
-  const { focusableProps } = useFocusable({}, href ? linkRef : spanRef);
+  const { focusableProps } = useFocusable({}, textRef);
   const [hasHiddenMatch, setHasHiddenMatch] = useState(false);
   const fullRanges = useMemo(
     () => getHighlightRanges(label, highlightOptions),
@@ -215,7 +177,7 @@ const KeyTooltipTrigger = ({
   );
 
   useLayoutEffect(() => {
-    const element = href ? linkRef.current : spanRef.current;
+    const element = textRef.current;
     if (!element || fullRanges.length === 0) {
       setHasHiddenMatch(false);
       return;
@@ -261,7 +223,7 @@ const KeyTooltipTrigger = ({
       styleObserver.disconnect();
       document.fonts.removeEventListener('loadingdone', measure);
     };
-  }, [displayed, fullRanges, href]);
+  }, [displayed, fullRanges, href, textRef]);
 
   const contents = (
     <>
@@ -274,7 +236,9 @@ const KeyTooltipTrigger = ({
   return href ? (
     <a
       {...focusableProps}
-      ref={linkRef}
+      ref={element => {
+        textRef.current = element;
+      }}
       className="tree-token-key tree-token-url"
       data-hidden-key-match={hasHiddenMatch || undefined}
       href={href}
@@ -288,7 +252,7 @@ const KeyTooltipTrigger = ({
   ) : (
     <span
       {...focusableProps}
-      ref={spanRef}
+      ref={textRef}
       className="tree-token-key"
       data-hidden-key-match={hasHiddenMatch || undefined}
       tabIndex={0}
@@ -321,10 +285,12 @@ const KeyLabel = ({
   highlightOptions?: TreeSearchOptions;
 }) => {
   const hasPreviewEllipsis = isLargeDocument && label.length > LARGE_VALUE_PREVIEW_LENGTH;
+  const { textRef, tooltipProps } = useOverflowTooltip(hasPreviewEllipsis);
   const displayed = hasPreviewEllipsis ? label.slice(0, LARGE_VALUE_PREVIEW_LENGTH) : label;
   return (
-    <Tooltip delay={300}>
+    <Tooltip delay={300} {...tooltipProps}>
       <KeyTooltipTrigger
+        textRef={textRef}
         label={label}
         displayed={displayed}
         hasPreviewEllipsis={hasPreviewEllipsis}
@@ -385,7 +351,6 @@ type TreeNodeProps = {
   path: NodePath;
   collapsed: Set<string>;
   touched: Set<string>;
-  shouldShowFullLongStrings: boolean;
   /** 数组条目的下标(对象条目与根节点不传),用于行首索引展示 */
   arrayIndex?: number;
   /** 本条目之后还有兄弟条目时显示尾逗号 */
@@ -426,7 +391,6 @@ export const TreeNode = ({
   path,
   collapsed,
   touched,
-  shouldShowFullLongStrings,
   arrayIndex,
   hasTrailingComma,
   onToggle,
@@ -492,13 +456,10 @@ export const TreeNode = ({
           <ArrayIndexLabel index={arrayIndex} highlightOptions={keyHighlightOptions} />
         )}
         {canParse && <ParseStringButton value={value} title={embeddedJsonTitle} />}
-        <LeafValue
-          value={value}
-          shouldShowFullLongStrings={shouldShowFullLongStrings}
-          isLargeDocument={isVirtualRow}
-          highlightOptions={valueHighlightOptions}
-        />
-        {hasTrailingComma && <Comma />}
+        <div className="min-w-0 in-[.tree-nowrap]:shrink-0">
+          <LeafValue value={value} highlightOptions={valueHighlightOptions} />
+          {hasTrailingComma && <Comma />}
+        </div>
         <TreeCopyButton value={value} />
         <TreePathMenuButton path={path} value={value} onOpen={onOpenPathMenu} />
       </div>
@@ -660,7 +621,6 @@ export const TreeNode = ({
               arrayIndex={isArray ? index : undefined}
               collapsed={collapsed}
               touched={touched}
-              shouldShowFullLongStrings={shouldShowFullLongStrings}
               hasTrailingComma={index < entries.length - 1}
               onToggle={onToggle}
               depth={depth + 1}

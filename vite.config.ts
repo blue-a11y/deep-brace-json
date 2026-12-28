@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { createStartupPanelLayoutScript } from './src/lib/layout/startup-panel-layout.ts';
+import { createStartupTabsScript } from './src/lib/layout/startup-tabs.ts';
 import { TOOLBAR_ACTION_MIN_WIDTH } from './src/lib/layout/toolbar-breakpoints.ts';
 import { STORAGE_KEYS } from './src/lib/storage/storage-keys.ts';
 
@@ -32,13 +33,19 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
-      name: 'startup-panel-layout',
+      name: 'startup-workspace-layout',
       transformIndexHtml: () => [
         {
           tag: 'script',
           attrs: { 'data-startup-panel-layout': '' },
           injectTo: 'head-prepend',
           children: createStartupPanelLayoutScript(),
+        },
+        {
+          tag: 'script',
+          attrs: { 'data-startup-tabs': '' },
+          injectTo: 'body',
+          children: createStartupTabsScript(),
         },
       ],
     },
