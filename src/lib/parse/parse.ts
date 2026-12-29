@@ -201,16 +201,3 @@ export function formatBytes(bytes: number): string {
 export type NodePath = (string | number)[];
 
 export const pathKey = (path: NodePath): string => JSON.stringify(path);
-
-/** 只收集根节点下可折叠的一级对象 / 数组，保留根节点展开，不遍历深层子树。 */
-export function collectFirstLevelContainerPaths(data: unknown): Set<string> {
-  const paths = new Set<string>();
-  if (!isJsonContainer(data)) return paths;
-  const isArray = Array.isArray(data);
-  for (const [key, value] of Object.entries(data)) {
-    if (!isJsonContainer(value)) continue;
-    if ((Array.isArray(value) ? value.length : Object.keys(value).length) === 0) continue;
-    paths.add(pathKey([isArray ? Number(key) : key]));
-  }
-  return paths;
-}

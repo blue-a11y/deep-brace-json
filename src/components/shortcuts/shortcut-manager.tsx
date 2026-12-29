@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { findShortcut, type ShortcutId } from '../../lib/shortcuts/shortcuts';
 import {
+  clearTabWithUndo,
   closeTabWithUndo,
   handleTabCloseMenuAction,
   openNewTab,
@@ -25,7 +26,7 @@ const shortcutHandlers: Record<ShortcutId, () => void> = {
   copyTree: () => dispatchWorkspaceCommand('copyTree'),
   scrollTreeTop: () => dispatchWorkspaceCommand('scrollTreeTop'),
   scrollTreeBottom: () => dispatchWorkspaceCommand('scrollTreeBottom'),
-  clear: () => useStore.getState().clear(),
+  clear: clearTabWithUndo,
   toggleTheme: () => useStore.getState().toggleTheme(),
   insertTabLeft: () => openTabRelative(useStore.getState().activeTabId, 'left'),
   insertTabRight: () => openTabRelative(useStore.getState().activeTabId, 'right'),
@@ -41,7 +42,7 @@ const shortcutHandlers: Record<ShortcutId, () => void> = {
   previousTab: () => activateSiblingTab(-1),
   nextTab: () => activateSiblingTab(1),
   toggleWrap: () => useStore.getState().toggleWrap(),
-  toggleCollapse: () => useStore.getState().toggleTreeCollapse(),
+  toggleCollapse: () => dispatchWorkspaceCommand('toggleTreeCollapse'),
 };
 
 const isOverlayTarget = (target: EventTarget | null) =>

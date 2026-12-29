@@ -4,6 +4,7 @@ import type { SampleId } from '../lib/parse/sample';
 import type { ShortcutModifiers } from '../lib/shortcuts/shortcuts';
 import type { TabScrollSnapshot } from '../lib/storage/tab-scroll';
 import type { CodeFont } from '../lib/theme/code-font';
+import type { TreeFoldStep } from '../lib/tree/tree-rows';
 import type { TreeSearchPosition } from '../lib/tree/tree-search-position';
 import type { TreeTheme } from '../lib/tree/tree-theme';
 
@@ -15,6 +16,7 @@ export type JsonTab = {
   result: ParseResult | null;
   isDirty: boolean;
   isParsing: boolean;
+  isExpandingTree: boolean;
   collapsed: Set<string>;
   touched: Set<string>;
 };
@@ -49,8 +51,9 @@ export type JsonTabsSlice = {
   unescape: () => boolean;
   loadSample: (sampleId?: SampleId) => void;
   clear: () => void;
+  restoreClearedTab: (tab: JsonTab) => void;
   toggleCollapse: (key: string) => void;
-  toggleTreeCollapse: () => void;
+  applyTreeFoldStep: (step: TreeFoldStep) => void;
 };
 
 type PreferencesSlice = {

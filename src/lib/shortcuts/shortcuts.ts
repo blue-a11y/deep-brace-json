@@ -81,7 +81,7 @@ export const SHORTCUT_GROUPS = [
       { id: 'scrollTreeTop', label: '树形预览回到顶部' },
       { id: 'scrollTreeBottom', label: '树形预览回到底部' },
       { id: 'toggleWrap', label: '切换自动换行' },
-      { id: 'toggleCollapse', label: '折叠一级 / 展开全部' },
+      { id: 'toggleCollapse', label: '逐层收起 / 展开' },
     ],
   },
 ] as const satisfies ReadonlyArray<ShortcutGroup>;

@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  ArrowLeftRight,
   Check,
   Copy,
   Eye,
@@ -21,12 +20,12 @@ import {
   WrapText,
 } from 'lucide-react';
 import { serializeForCopy, TREE_INDENT_PIXEL_RATIO } from '../../lib/parse/indent';
-import { isLargeResult, LARGE_INPUT_LENGTH } from '../../lib/parse/large-document';
-import { collectFirstLevelContainerPaths } from '../../lib/parse/parse';
+import { shouldVirtualizeTree } from '../../lib/parse/large-document';
 import { useShortcutLabels } from '../../lib/shortcuts/use-shortcut-labels';
 import { bindTreeTabScrollPosition } from '../../lib/storage/tab-scroll';
 import { getTreeLineCount } from '../../lib/tree/tree-metrics';
-import { buildTreeRows } from '../../lib/tree/tree-rows';
+import { createTreeRowBuilder, getTreeFoldStep } from '../../lib/tree/tree-rows';
+import { clearTabWithUndo as handleClear } from '../../lib/workspace/tab-actions';
 import { toast } from '../../lib/workspace/toast';
 import { useWorkspaceCommand } from '../../lib/workspace/use-workspace-command';
 import { selectActiveTab, useStore } from '../../store/use-store';
@@ -66,16 +65,10 @@ export const TreeView = () => {
   const isDark = useStore(state => state.isDark);
   const treeSearchPosition = useStore(state => state.treeSearchPosition);
   const handleTreeSearchPositionChange = useStore(state => state.setTreeSearchPosition);
-  const handleClear = useStore(state => state.clear);
   const handleToggleWrap = useStore(state => state.toggleWrap);
   const handleToggleNode = useStore(state => state.toggleCollapse);
-  const handleToggleTreeCollapse = useStore(state => state.toggleTreeCollapse);
-  const canCollapseFirstLevel = useMemo(
-    () => collectFirstLevelContainerPaths(data).size > 0,
-    [data],
-  );
-  const hasCollapsedNodes = collapsed.size > 0;
-  const isLargeDocument = activeTab.input.length >= LARGE_INPUT_LENGTH || isLargeResult(result);
+  const applyTreeFoldStep = useStore(state => state.applyTreeFoldStep);
+  const isLargeDocument = shouldVirtualizeTree(activeTab.input, result);
   const [pathMenuTarget, setPathMenuTarget] = useState<TreePathMenuTarget | null>(null);
   const handleOpenPathMenu = useCallback((target: TreePathMenuTarget) => {
     setPathMenuTarget(target);
@@ -90,13 +83,17 @@ export const TreeView = () => {
     collapsed,
     isLargeDocument,
   });
-  const minimapRows = useMemo(
-    () =>
-      result?.ok && !isLargeDocument
-        ? buildTreeRows(data, treeSearch.effectiveCollapsed, treeSearch.forcedOpenPaths)
-        : [],
-    [result?.ok, isLargeDocument, data, treeSearch.effectiveCollapsed, treeSearch.forcedOpenPaths],
+  const buildRows = useMemo(() => createTreeRowBuilder(data), [data]);
+  const rows = useMemo(
+    () => buildRows(treeSearch.effectiveCollapsed, treeSearch.forcedOpenPaths),
+    [buildRows, treeSearch.effectiveCollapsed, treeSearch.forcedOpenPaths],
   );
+  const foldStep = useMemo(
+    () => getTreeFoldStep(rows, collapsed, activeTab.isExpandingTree),
+    [rows, collapsed, activeTab.isExpandingTree],
+  );
+  const handleToggleTreeCollapse = () => applyTreeFoldStep(foldStep);
+  useWorkspaceCommand('toggleTreeCollapse', handleToggleTreeCollapse);
   const treePaneRef = useRef<HTMLElement>(null);
   const handleCloseSearch = () => {
     treeSearch.handleClose();
@@ -262,32 +259,23 @@ export const TreeView = () => {
               aria-pressed={shouldWrap}
               onPress={handleToggleWrap}
             >
-              <span className="relative inline-grid place-items-center">
-                <WrapText
-                  size={14}
-                  className={`col-start-1 row-start-1 transition-all duration-200 ${shouldWrap ? 'rotate-0 opacity-100' : 'rotate-90 opacity-0'}`}
-                />
-                <ArrowLeftRight
-                  size={14}
-                  className={`col-start-1 row-start-1 transition-all duration-200 ${!shouldWrap ? 'rotate-0 opacity-100' : '-rotate-90 opacity-0'}`}
-                />
-              </span>
+              <WrapText size={14} />
             </PaneAction>
             <PaneAction
               shortcut="toggleCollapse"
-              label={hasCollapsedNodes ? '展开' : '折叠'}
-              aria-label={hasCollapsedNodes ? '展开全部' : '折叠一级对象 / 数组'}
-              isDisabled={!hasCollapsedNodes && !canCollapseFirstLevel}
+              label={foldStep.isExpanding ? '展开' : '收起'}
+              aria-label={foldStep.isExpanding ? '展开一层' : '收起一层'}
+              isDisabled={foldStep.keys.length === 0}
               onPress={handleToggleTreeCollapse}
             >
               <span className="relative inline-grid place-items-center">
                 <UnfoldVertical
                   size={14}
-                  className={`col-start-1 row-start-1 transition-all duration-200 ${hasCollapsedNodes ? 'rotate-0 opacity-100' : 'rotate-180 opacity-0'}`}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${foldStep.isExpanding ? 'rotate-0 opacity-100' : 'rotate-180 opacity-0'}`}
                 />
                 <FoldVertical
                   size={14}
-                  className={`col-start-1 row-start-1 transition-all duration-200 ${!hasCollapsedNodes ? 'rotate-0 opacity-100' : '-rotate-180 opacity-0'}`}
+                  className={`col-start-1 row-start-1 transition-all duration-200 ${!foldStep.isExpanding ? 'rotate-0 opacity-100' : '-rotate-180 opacity-0'}`}
                 />
               </span>
             </PaneAction>
@@ -318,6 +306,7 @@ export const TreeView = () => {
         <VirtualTree
           key={activeTab.id}
           tabId={activeTab.id}
+          rows={rows}
           result={result}
           collapsed={treeSearch.effectiveCollapsed}
           touched={touched}
@@ -347,7 +336,7 @@ export const TreeView = () => {
           </div>
           <TreeMinimap
             key={activeTab.id}
-            rows={minimapRows}
+            rows={rows}
             scrollRef={treeScrollRef}
             paletteKey={`${treeTheme}:${isDark}`}
             onNavigateStart={handleMinimapNavigateStart}

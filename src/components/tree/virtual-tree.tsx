@@ -6,7 +6,7 @@ import {
   bindVirtualTreeTabScrollPosition,
   getSavedTreeScrollPosition,
 } from '../../lib/storage/tab-scroll';
-import { buildTreeRows, findTreeRowIndex } from '../../lib/tree/tree-rows';
+import { findTreeRowIndex, type TreeRow } from '../../lib/tree/tree-rows';
 import type { TreeSearchOptions } from '../../lib/tree/tree-search';
 import { useWorkspaceCommand } from '../../lib/workspace/use-workspace-command';
 import { useStore } from '../../store/use-store';
@@ -16,6 +16,7 @@ import type { TreePathMenuTarget } from './tree-path-menu';
 
 type VirtualTreeProps = {
   tabId: string;
+  rows: TreeRow[];
   result: Extract<ParseResult, { ok: true }>;
   collapsed: Set<string>;
   touched: Set<string>;
@@ -44,6 +45,7 @@ const measuredWidths = new WeakMap<
 
 export const VirtualTree = ({
   tabId,
+  rows,
   result,
   collapsed,
   touched,
@@ -69,11 +71,6 @@ export const VirtualTree = ({
   const isCodeBold = useStore(state => state.isCodeBold);
   const isCodeItalic = useStore(state => state.isCodeItalic);
   const measurementConfig = `${shouldWrap}:${codeFont}:${isCodeBold}:${isCodeItalic}:${indent}`;
-  const rows = useMemo(
-    () => buildTreeRows(data, collapsed, forcedOpenPaths),
-    [data, collapsed, forcedOpenPaths],
-  );
-  const indices = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const savedSizes = data && typeof data === 'object' ? measuredRowSizes.get(data) : undefined;
   const estimatedSizes = savedSizes?.config === measurementConfig ? savedSizes.sizes : undefined;
@@ -82,15 +79,10 @@ export const VirtualTree = ({
     if (!initialScrollPosition) return 0;
     if (initialScrollPosition.isPinnedToBottom) return initialScrollPosition.top;
     const anchor = initialScrollPosition.anchor;
-    const index = anchor?.nodeKey
-      ? indices.get(anchor.nodeKey)
-      : anchor
-        ? findTreeRowIndex(rows, anchor.value + 1)
-        : undefined;
-    return index === undefined
-      ? initialScrollPosition.top
-      : Math.max(0, index * 24 - (anchor?.viewportOffset ?? 0));
-  }, [initialScrollPosition, indices, rows]);
+    if (!anchor) return initialScrollPosition.top;
+    const index = findTreeRowIndex(rows, anchor.value + 1);
+    return Math.max(0, index * 24 - anchor.viewportOffset);
+  }, [initialScrollPosition, rows]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => elementRef.current,
@@ -149,7 +141,7 @@ export const VirtualTree = ({
     container.style.minWidth = `${width}px`;
     measuredWidths.set(result, { config: measurementConfig, collapsed, width });
   });
-  const currentRef = useRef({ rows, indices, virtualizer });
+  const currentRef = useRef({ rows, virtualizer });
   const pendingAnchorRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (data && typeof data === 'object') {
@@ -158,8 +150,8 @@ export const VirtualTree = ({
     }
   }, [data, measurementConfig, virtualizer]);
   useLayoutEffect(() => {
-    currentRef.current = { rows, indices, virtualizer };
-  }, [rows, indices, virtualizer]);
+    currentRef.current = { rows, virtualizer };
+  }, [rows, virtualizer]);
 
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -203,9 +195,8 @@ export const VirtualTree = ({
       resolveAnchorTop: anchor => {
         if (anchor.kind !== 'tree') return null;
         const current = currentRef.current;
-        const index =
-          (anchor.nodeKey ? current.indices.get(anchor.nodeKey) : undefined) ??
-          findTreeRowIndex(current.rows, anchor.value + 1);
+        // 大纲行号在同一份文档中稳定，二分定位也能在祖先折叠时回退到该祖先。
+        const index = findTreeRowIndex(current.rows, anchor.value + 1);
         // 刷新后尺寸缓存为空。先让锚点行进入视口并测量，再恢复行内偏移；
         // 否则一条跨屏长行的偏移会跳过它，永远无法得到真实高度。
         current.virtualizer.getVirtualItems();
@@ -254,8 +245,8 @@ export const VirtualTree = ({
 
   useLayoutEffect(() => {
     if (!activeSearchKey) return;
-    const index = indices.get(activeSearchKey);
-    if (index === undefined) return;
+    const index = rows.findIndex(row => row.key === activeSearchKey);
+    if (index < 0) return;
     // 搜索结果与强制展开路径会在同一帧改变 rows；下一帧再滚动，确保 virtualizer
     // 已提交最新 count / measurements，避免大文档首次命中仍停在顶部。
     const animationFrame = requestAnimationFrame(() => {
@@ -271,7 +262,7 @@ export const VirtualTree = ({
       element.dispatchEvent(new Event('scroll'));
     });
     return () => cancelAnimationFrame(animationFrame);
-  }, [activeSearchKey, indices, virtualizer]);
+  }, [activeSearchKey, rows, virtualizer]);
 
   return (
     <div className="flex min-h-0 flex-1">

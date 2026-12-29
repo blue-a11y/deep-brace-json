@@ -87,6 +87,7 @@ export const EditorPane = () => {
   const shortcutCompartment = useMemo(() => new Compartment(), []);
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<EditorView | null>(null);
+  const scrollBindingRef = useRef<ReturnType<typeof bindEditorTabScrollPosition> | null>(null);
   useWorkspaceCommand('toggleEditorFocus', () => {
     const view = editorRef.current;
     if (!view) return;
@@ -147,7 +148,9 @@ export const EditorPane = () => {
     appliedThemeRef.current = editorTheme;
     appliedShortcutRef.current = focusShortcut;
     const unbindScroll = bindEditorTabScrollPosition(tabId, view);
+    scrollBindingRef.current = unbindScroll;
     return () => {
+      scrollBindingRef.current = null;
       unbindScroll();
       if (editorRef.current === view) editorRef.current = null;
       view.destroy();
@@ -183,6 +186,8 @@ export const EditorPane = () => {
       changes: { from: 0, to: currentInput.length, insert: nextInput },
       annotations: EXTERNAL_EDITOR_CHANGE.of(true),
     });
+    // 撤销清空时复用原编辑器，待正文写回后再定位。
+    if (!currentInput && nextInput) scrollBindingRef.current?.restoreSaved();
   }, [activeTab.id, input]);
 
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLElement>) => {
