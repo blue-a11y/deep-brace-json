@@ -20,6 +20,7 @@ export const createJsonTab = (
   result: null,
   isDirty: false,
   isParsing: false,
+  isExpandingTree: false,
   collapsed: new Set<string>(),
   touched: new Set<string>(),
 });
@@ -46,6 +47,7 @@ export const applyParseResult = (tab: JsonTab, result: ParseResult): JsonTab => 
   result,
   isDirty: false,
   isParsing: false,
+  isExpandingTree: false,
   collapsed: new Set<string>(),
   touched: new Set<string>(),
 });
@@ -72,9 +74,13 @@ export const restoreJsonTab = (value: unknown, index: number): JsonTab => {
   const id = typeof stored.id === 'string' ? stored.id : createTabId();
   const hasCustomTitle =
     typeof stored.hasCustomTitle === 'boolean' ? stored.hasCustomTitle : !/^JSON \d+$/.test(title);
+  const collapsed = input.trim() ? restoreStringKeySet(stored.collapsed) : new Set<string>();
+  // 旧版允许单独收起根节点。
+  collapsed.delete('[]');
   return {
     ...createJsonTab(input, title, id, hasCustomTitle),
-    collapsed: input.trim() ? restoreStringKeySet(stored.collapsed) : new Set<string>(),
+    isExpandingTree: collapsed.size > 0 && stored.isExpandingTree === true,
+    collapsed,
     touched: input.trim() ? restoreStringKeySet(stored.touched) : new Set<string>(),
   };
 };
@@ -85,6 +91,7 @@ export const prepareTabForStorage = (tab: JsonTab): JsonTab => ({
   isDirty: false,
   isParsing: false,
   // 编辑后到自动解析前仍显示旧树,但旧树的节点状态不能随新输入落库。
+  isExpandingTree: !tab.isDirty && tab.isExpandingTree,
   collapsed: tab.isDirty ? new Set<string>() : tab.collapsed,
   touched: tab.isDirty ? new Set<string>() : tab.touched,
 });

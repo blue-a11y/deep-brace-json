@@ -14,10 +14,9 @@ registerHooks({
   },
 });
 
-const { formatParsedInput, parseInput, collectFirstLevelContainerPaths } =
-  await import('../src/lib/parse/parse.ts');
+const { formatParsedInput, parseInput } = await import('../src/lib/parse/parse.ts');
 const { serializeForCopy } = await import('../src/lib/parse/indent.ts');
-const { buildTreeRows } = await import('../src/lib/tree/tree-rows.ts');
+const { buildTreeRows, getTreeFoldStep } = await import('../src/lib/tree/tree-rows.ts');
 const { buildTreeSearchIndex } = await import('../src/lib/tree/tree-search.ts');
 const { getMinimapTokens } = await import('../src/lib/tree/tree-minimap-text.ts');
 const { getNumberText } = await import('../src/lib/parse/exact-number.ts');
@@ -43,9 +42,9 @@ assert.equal(compact, input.replaceAll(', ', ','));
 assert.equal(formatParsedInput(formatParsedInput(input, result, 2), result, 0), compact);
 assert.equal(result.stats.nodes, 9);
 assert.equal(result.data.text, '9007199254740993');
-assert.deepEqual([...collectFirstLevelContainerPaths(result.data)], []);
 assert.match(serializeForCopy(result.data, 2), /"messageId": 9007199254740993/);
 const rows = buildTreeRows(result.data, new Set());
+assert.deepEqual(getTreeFoldStep(rows, new Set(), false).keys, []);
 const numericRow = rows.find(row => row.label === 'messageId');
 assert.equal(
   getMinimapTokens(numericRow).find(token => token.kind === 'number').text,

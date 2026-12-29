@@ -6,6 +6,7 @@ export type WorkspaceCommand =
   | 'openTheme'
   | 'openShortcuts'
   | 'toggleTreeSearch'
+  | 'toggleTreeCollapse'
   | 'copyTree'
   | 'scrollTreeTop'
   | 'scrollTreeBottom';

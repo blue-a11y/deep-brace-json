@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom';
 import type { JsonTab, JsonTabRestoreTarget } from '../../store/types';
-import { useStore } from '../../store/use-store';
+import { selectActiveTab, useStore } from '../../store/use-store';
 import {
   captureActiveTabScrollPositions,
   captureTabScrollSnapshot,
@@ -11,6 +11,56 @@ import { dispatchWorkspaceCommand } from './workspace-commands';
 
 export const getTabDisplayTitle = (tab: JsonTab, index: number) =>
   tab.hasCustomTitle ? tab.title : `JSON ${index + 1}`;
+
+const showTabUndo = (message: string, undo: () => void, onClose?: () => void) => {
+  const key = toast(message, {
+    shouldAnimate: false,
+    onClose,
+    actionProps: {
+      children: '撤销',
+      className: 'tab-close-toast-action h-7 rounded-lg px-3 text-xs',
+      onClick: () => {
+        undo();
+        toast.close(key);
+      },
+      size: 'sm',
+      variant: 'tertiary',
+    },
+  });
+  return key;
+};
+
+export const clearTabWithUndo = () => {
+  const { clear, resetEpoch } = useStore.getState();
+  const tab = selectActiveTab(useStore.getState());
+  if (!tab.input) {
+    if (tab.isParsing || tab.isDirty) clear();
+    return;
+  }
+  const scroll = captureTabScrollSnapshot(new Set([tab.id]));
+  clear();
+  const cleared = selectActiveTab(useStore.getState());
+  // 仅对本次清空产生的空白标签有效。再次编辑、关闭或重置后立即移除旧提示。
+  const isCurrent = () => {
+    const current = useStore.getState();
+    return current.resetEpoch === resetEpoch && current.tabs.includes(cleared);
+  };
+  const unsubscribe = useStore.subscribe(() => {
+    if (isCurrent()) return;
+    unsubscribe();
+    toast.close(key);
+  });
+  const key = showTabUndo(
+    '已清空',
+    () => {
+      if (!isCurrent()) return;
+      unsubscribe();
+      restoreTabScrollSnapshot(scroll);
+      useStore.getState().restoreClearedTab(tab);
+    },
+    unsubscribe,
+  );
+};
 
 export type TabCloseMenuAction = 'close' | 'close-left' | 'close-right' | 'close-others';
 
@@ -49,25 +99,13 @@ const closeTabsWithUndo = (tabIds: string[], successMessage: string) => {
   if (idsToClose.has(activeTabId)) captureActiveTabScrollPositions();
   const scroll = captureTabScrollSnapshot(idsToClose);
   flushSync(() => closeTabs(closedTabs.map(({ tab }) => tab.id)));
-  let toastKey = '';
-  const handleUndo = () => {
+  showTabUndo(successMessage, () => {
     if (useStore.getState().resetEpoch !== resetEpoch) return;
     flushSync(() => {
       restoreTabScrollSnapshot(scroll);
       useStore.getState().restoreTabs(closedTabs, activeTabId);
     });
     dispatchWorkspaceCommand('focusActiveTab');
-    toast.close(toastKey);
-  };
-  toastKey = toast(successMessage, {
-    shouldAnimate: false,
-    actionProps: {
-      children: '撤销',
-      className: 'tab-close-toast-action h-7 rounded-lg px-3 text-xs',
-      onClick: handleUndo,
-      size: 'sm',
-      variant: 'tertiary',
-    },
   });
   return true;
 };

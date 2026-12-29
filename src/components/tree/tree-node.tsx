@@ -503,7 +503,8 @@ export const TreeNode = ({
 
   const isForcedOpen = forcedOpenPaths?.has(nodeKey) ?? false;
   const isDepthLimited = isVirtualRow && depth >= TREE_PREVIEW_DEPTH && !isForcedOpen;
-  const isOpen = (!collapsed.has(nodeKey) || isForcedOpen) && !isDepthLimited;
+  const isRoot = depth === 0;
+  const isOpen = isRoot || ((!collapsed.has(nodeKey) || isForcedOpen) && !isDepthLimited);
   const lineCount = getTreeLineCount(value);
   const summary = isArray
     ? `${entries.length} 项`
@@ -539,38 +540,40 @@ export const TreeNode = ({
       <div
         data-node-key={nodeKey}
         style={rowStyle}
-        className={`tree-line tree-line--toggle group flex items-baseline gap-1.5 rounded px-0.5 hover:bg-foreground/5 ${searchClassName}`}
-        onClick={handleToggleRow}
+        className={`tree-line ${isRoot ? '' : 'tree-line--toggle'} group flex items-baseline gap-1.5 rounded px-0.5 hover:bg-foreground/5 ${searchClassName}`}
+        onClick={isRoot ? undefined : handleToggleRow}
       >
-        {/* 箭头绝对定位固定在根节点箭头列(不随缩进漂移),行内 w-4 占位维持内容对齐 */}
-        <span
-          className="tree-chevron grid size-4 self-center place-items-center text-foreground/40"
-          onClick={handleToggleChevron}
-          role={isVirtualRow ? 'button' : undefined}
-          tabIndex={isVirtualRow && !isDepthLimited ? 0 : undefined}
-          aria-expanded={isVirtualRow ? isOpen : undefined}
-          aria-disabled={isDepthLimited || undefined}
-          aria-label={
-            isVirtualRow ? `${isOpen ? '折叠' : '展开'}节点 ${nodeKey.slice(0, 200)}` : undefined
-          }
-          title={isDepthLimited ? '更深层级请在编辑器查看；复制保留完整内容' : undefined}
-          onKeyDown={
-            isVirtualRow
-              ? event => {
-                  if (!isDepthLimited && (event.key === 'Enter' || event.key === ' ')) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onToggle(nodeKey);
+        {/* 折叠箭头固定在行号旁，根节点仅保留缩进占位。 */}
+        {!isRoot && (
+          <span
+            className="tree-chevron grid size-4 self-center place-items-center text-foreground/40"
+            onClick={handleToggleChevron}
+            role={isVirtualRow ? 'button' : undefined}
+            tabIndex={isVirtualRow && !isDepthLimited ? 0 : undefined}
+            aria-expanded={isVirtualRow ? isOpen : undefined}
+            aria-disabled={isDepthLimited || undefined}
+            aria-label={
+              isVirtualRow ? `${isOpen ? '折叠' : '展开'}节点 ${nodeKey.slice(0, 200)}` : undefined
+            }
+            title={isDepthLimited ? '更深层级请在编辑器查看；复制保留完整内容' : undefined}
+            onKeyDown={
+              isVirtualRow
+                ? event => {
+                    if (!isDepthLimited && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onToggle(nodeKey);
+                    }
                   }
-                }
-              : undefined
-          }
-        >
-          <ChevronRight
-            size={12}
-            className={`transition-transform duration-150 ${isOpen ? 'rotate-90' : ''}`}
-          />
-        </span>
+                : undefined
+            }
+          >
+            <ChevronRight
+              size={12}
+              className={`transition-transform duration-150 ${isOpen ? 'rotate-90' : ''}`}
+            />
+          </span>
+        )}
         <span className="w-4 shrink-0" />
         {label !== null && (
           <>

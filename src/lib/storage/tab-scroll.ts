@@ -33,6 +33,7 @@ type ScrollTab = {
 
 type ScrollAdapter = {
   element: HTMLElement;
+  prepareRestore?: (position: ScrollPosition) => void;
   restoreTimeoutMs?: number;
   isLayoutReady?: () => boolean;
   readAnchor: () => ScrollAnchor | undefined;
@@ -163,6 +164,8 @@ export const syncScrollTabs = (tabs: ScrollTab[], previous: ScrollTab[] = []) =>
     if (hasContent && !tab.isDirty && tab.result?.ok !== false)
       next.add(getScrollKey(tab.id, 'tree'));
     if (!prior || shouldReplaceScroll) continue;
+    // 空白标签已清理过两区记录，撤销清空时保留随正文一起恢复的快照。
+    if (prior.input === '' && hasContent) continue;
     if (prior.input !== tab.input || (tab.result?.ok === false && tab.result !== prior.result)) {
       invalidate(tab.id, 'tree');
       if (!hasContent) invalidate(tab.id, 'editor');
@@ -405,7 +408,13 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
     }
   });
 
-  if (saved) startRestore(saved);
+  const restoreSaved = () => {
+    const position = scrollPositions.get(key);
+    if (!position || active.isFrozen) return;
+    adapter.prepareRestore?.(position);
+    startRestore(position);
+  };
+  if (saved) restoreSaved();
   adapter.element.addEventListener('scroll', handleScroll, { passive: true });
   adapter.element.addEventListener('wheel', interruptRestore, { passive: true });
   adapter.element.addEventListener('touchstart', interruptRestore, { passive: true });
@@ -428,6 +437,7 @@ const bindScrollPosition = (tabId: string, area: TabScrollArea, adapter: ScrollA
   };
   return Object.assign(dispose, {
     save,
+    restoreSaved,
     interrupt: () => {
       isUserInteractionPending = true;
       if (isRestoring) interruptRestore();
@@ -486,22 +496,22 @@ export const replaceTabScrollPositions = (snapshot?: TabScrollSnapshot) => {
   if (snapshot) restoreTabScrollSnapshot(snapshot);
 };
 
-export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) => {
-  const saved = scrollPositions.get(getScrollKey(tabId, 'editor'));
-  if (saved && saved.top > 0 && saved.anchor?.kind === 'editor') {
-    const end = view.state.doc.length;
-    const target = saved.isPinnedToBottom ? end : clamp(saved.anchor.value, 0, end);
-    view.dispatch({
-      effects: EditorView.scrollIntoView(target, {
-        y: saved.isPinnedToBottom ? 'end' : 'start',
-        yMargin: 0,
-      }),
-    });
-    // 读取布局以完成 CodeMirror 的首轮定位和测量，避免按估算行高写入滚动位置。
-    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
-  }
-  return bindScrollPosition(tabId, 'editor', {
+export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) =>
+  bindScrollPosition(tabId, 'editor', {
     element: view.scrollDOM,
+    prepareRestore: saved => {
+      if (saved.top <= 0 || saved.anchor?.kind !== 'editor') return;
+      const end = view.state.doc.length;
+      const target = saved.isPinnedToBottom ? end : clamp(saved.anchor.value, 0, end);
+      view.dispatch({
+        effects: EditorView.scrollIntoView(target, {
+          y: saved.isPinnedToBottom ? 'end' : 'start',
+          yMargin: 0,
+        }),
+      });
+      // 读取布局以完成 CodeMirror 的首轮定位和测量，避免按估算行高写入滚动位置。
+      view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+    },
     readAnchor: () => {
       const line = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
       return {
@@ -515,7 +525,6 @@ export const bindEditorTabScrollPosition = (tabId: string, view: EditorView) => 
         ? view.lineBlockAt(clamp(anchor.value, 0, view.state.doc.length)).top
         : null,
   });
-};
 
 const getTreeLines = (element: HTMLElement) =>
   Array.from(element.querySelectorAll<HTMLElement>(TREE_LINE_SELECTOR));

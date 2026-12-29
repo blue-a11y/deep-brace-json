@@ -23,6 +23,7 @@ Most JSON viewers stop at the surface. When a value itself contains a nested JSO
 - **Nested JSON extraction**: string values that parse as objects/arrays get a one-click `Parse` button to open in a new tab
 - **Multi-tab workspace** starts new users with a sample and a blank tab, with right-click rename, close and bulk-close actions; tab titles, input, active tab, editor scroll and tree scroll are persisted in structured IndexedDB
 - **Focus mode** starts with the top toolbar collapsed, leaving more room for the tabs, editor, tree preview and status bar. Use the icon at the right end of the tab bar to expand or collapse the toolbar. The workspace remembers your choice after a reload.
+- **Undo clear** restores the original tab’s contents, folds and scroll positions. After clicking Clear or pressing `Ctrl+Backspace`, select Undo in the notification. Editing the cleared tab dismisses the notification.
 - **Local save protection** removes scroll records when you close a tab or clear its contents. If another page saves a newer workspace or the database fails, this page pauses workspace saves and keeps your edits in memory. Copy any unsaved work before refreshing.
 - **Shared tree wrapping** is off by default. The Wrap button in the preview is highlighted when wrapping is on. The setting applies to every tab and persists across reloads. Long values wrap when enabled and scroll horizontally when disabled. Keys stay on one line, with an ellipsis and tooltip for long keys
 - **Unified code theme settings**: one Theme dialog configures 11 synchronized syntax color schemes and 11 code fonts for the editor and tree preview, with independent bold and italic switches (off by default). Preferences persist across reloads
@@ -43,26 +44,26 @@ Press the keyboard button in the header (or its overflow menu) to view the compa
 
 Defaults use Ctrl and are listed below. The former built-in Alt+Shift default migrates to Ctrl, while saved custom combinations, including single keys, remain unchanged. Tab commands act on the active tab; bulk closes retain undo. Shortcuts with Ctrl, Alt/Option or Cmd/Meta also work in the editor. Shortcuts without those command modifiers pause in editors and other input fields; all global shortcuts pause in dialogs and menus. Ctrl+Home / Ctrl+End scroll the tree preview to its top / bottom. System/browser-reserved combinations may take priority; use the buttons if a custom combination conflicts.
 
-| Action                                       | Shortcut                    |
-| -------------------------------------------- | --------------------------- |
-| Format / Minify                              | `Ctrl+F` / `Ctrl+M`         |
-| Escape / Unescape                            | `Ctrl+E` / `Ctrl+U`         |
-| New / Close tab                              | `Ctrl+N` / `Ctrl+W`         |
-| Previous / Next tab                          | `Ctrl+[` / `Ctrl+]`         |
-| Toggle wrap / Fold first level or expand all | `Ctrl+L` / `Ctrl+X`         |
-| Search tree nodes                            | `Ctrl+K`                    |
-| Copy / Clear current content                 | `Ctrl+C` / `Ctrl+Backspace` |
-| Tree preview top / bottom                    | `Ctrl+Home` / `Ctrl+End`    |
-| Editor focus (keep selection)                | `Ctrl+I`                    |
-| Leave editor focus (keep selection)          | `Esc`                       |
-| Rename active tab                            | `Ctrl+R`                    |
-| Add tab to left / right                      | `Ctrl+A` / `Ctrl+D`         |
-| Close all to left / right                    | `Ctrl+J` / `Ctrl+P`         |
-| Close other tabs                             | `Ctrl+O`                    |
-| Code theme & fonts / Light-dark mode         | `Ctrl+T` / `Ctrl+B`         |
-| Shortcut panel                               | `Ctrl+H`                    |
+| Action                                 | Shortcut                    |
+| -------------------------------------- | --------------------------- |
+| Format / Minify                        | `Ctrl+F` / `Ctrl+M`         |
+| Escape / Unescape                      | `Ctrl+E` / `Ctrl+U`         |
+| New / Close tab                        | `Ctrl+N` / `Ctrl+W`         |
+| Previous / Next tab                    | `Ctrl+[` / `Ctrl+]`         |
+| Toggle wrap / Fold or expand one level | `Ctrl+L` / `Ctrl+X`         |
+| Search tree nodes                      | `Ctrl+K`                    |
+| Copy / Clear current content           | `Ctrl+C` / `Ctrl+Backspace` |
+| Tree preview top / bottom              | `Ctrl+Home` / `Ctrl+End`    |
+| Editor focus (keep selection)          | `Ctrl+I`                    |
+| Leave editor focus (keep selection)    | `Esc`                       |
+| Rename active tab                      | `Ctrl+R`                    |
+| Add tab to left / right                | `Ctrl+A` / `Ctrl+D`         |
+| Close all to left / right              | `Ctrl+J` / `Ctrl+P`         |
+| Close other tabs                       | `Ctrl+O`                    |
+| Code theme & fonts / Light-dark mode   | `Ctrl+T` / `Ctrl+B`         |
+| Shortcut panel                         | `Ctrl+H`                    |
 
-Folding keeps the root expanded and collapses its non-empty object and array children. Press the button or `Ctrl+X` again to expand all nodes. Folding is unavailable when there are no collapsible children and all nodes are already expanded.
+The preview button and `Ctrl+X` collapse one level at a time, starting with the deepest visible non-empty objects and arrays. Once all levels are folded, each press expands one level from the outside in. The root stays open. Each tab remembers its folds and direction across reloads.
 
 In single-key or Shift-only mode, `I` focuses the editor from outside input fields, and `Esc` leaves it; typing `i` remains available inside the editor. With Ctrl, Alt/Option or Cmd/Meta configured, the same `I` combination toggles editor focus while preserving content, selection and scroll position.
 

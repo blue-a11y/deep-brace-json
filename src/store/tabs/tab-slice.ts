@@ -1,8 +1,7 @@
 import type { StateCreator } from 'zustand';
 import { startBackgroundParse, type ParseTask } from '../../lib/parse/background-parse';
-import { LARGE_INPUT_LENGTH } from '../../lib/parse/large-document';
+import { LARGE_INPUT_LENGTH, shouldVirtualizeTree } from '../../lib/parse/large-document';
 import {
-  collectFirstLevelContainerPaths,
   escapeText,
   formatParsedInput,
   parseInput,
@@ -12,7 +11,7 @@ import {
 import { isSampleId, SAMPLE, SAMPLE_OPTIONS } from '../../lib/parse/sample';
 import { captureActiveTabScrollPositions } from '../../lib/storage/tab-scroll';
 import { toast } from '../../lib/workspace/toast';
-import type { DeepBraceState, JsonTabsSlice } from '../types';
+import type { DeepBraceState, JsonTab, JsonTabsSlice } from '../types';
 import {
   applyParseResult,
   createDefaultTabs,
@@ -26,6 +25,14 @@ import {
 } from './tab-state';
 
 const AUTO_PARSE_DELAY = 300;
+
+const markTouched = (tab: JsonTab, keys: Iterable<string>) => {
+  // 虚拟行没有折叠动画，批量折叠时无需再复制一份路径。
+  if (shouldVirtualizeTree(tab.input, tab.result)) return tab.touched;
+  const touched = new Set(tab.touched);
+  for (const key of keys) touched.add(key);
+  return touched;
+};
 
 const notifyResult = (result: ParseResult) => {
   if (result.ok && result.isDegraded) {
@@ -60,7 +67,12 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
       patchTab(id, current => {
         const parsed = applyParseResult(current, result);
         return shouldPreserveView && result.ok
-          ? { ...parsed, collapsed: tab.collapsed, touched: tab.touched }
+          ? {
+              ...parsed,
+              collapsed: tab.collapsed,
+              touched: tab.touched,
+              isExpandingTree: tab.isExpandingTree,
+            }
           : parsed;
       });
       if (!isQuiet) notifyResult(result);
@@ -79,6 +91,14 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
       apply(result);
     });
     parseTasks.set(id, task);
+  };
+
+  const resumeTabParse = (tab: JsonTab) => {
+    if (!tab.isDirty && !tab.isParsing) return;
+    autoParseTimers.set(
+      tab.id,
+      setTimeout(() => parseTab(tab.id, true, !tab.isDirty), AUTO_PARSE_DELAY),
+    );
   };
 
   const rewrite = (indent: number, successMessage: string) => {
@@ -211,12 +231,7 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
         const insertAt =
           nextIndex >= 0 ? nextIndex : previousIndex >= 0 ? previousIndex + 1 : target.index;
         tabs.splice(insertAt, 0, tab);
-        if (tab.isDirty || tab.isParsing) {
-          autoParseTimers.set(
-            tab.id,
-            setTimeout(() => parseTab(tab.id, true, !tab.isDirty), AUTO_PARSE_DELAY),
-          );
-        }
+        resumeTabParse(tab);
       }
       const nextActiveId = tabs.some(tab => tab.id === activeTabId)
         ? activeTabId
@@ -293,33 +308,51 @@ export const createTabSlice: StateCreator<DeepBraceState, [], [], JsonTabsSlice>
         result: null,
         isDirty: false,
         isParsing: false,
+        isExpandingTree: false,
         collapsed: new Set<string>(),
         touched: new Set<string>(),
       }));
-      toast('已清空');
+    },
+
+    restoreClearedTab: tab => {
+      if (get().activeTabId !== tab.id) captureActiveTabScrollPositions();
+      set(state => ({
+        tabs: updateJsonTab(state.tabs, tab.id, () => tab),
+        activeTabId: tab.id,
+      }));
+      resumeTabParse(tab);
     },
 
     toggleCollapse: key => {
+      if (key === '[]') return;
       const id = get().activeTabId;
       patchTab(id, tab => {
         const collapsed = new Set(tab.collapsed);
         if (collapsed.has(key)) collapsed.delete(key);
         else collapsed.add(key);
-        const touched = new Set(tab.touched).add(key);
-        return { ...tab, collapsed, touched };
+        return {
+          ...tab,
+          collapsed,
+          isExpandingTree: tab.isExpandingTree && collapsed.size > 0,
+          touched: markTouched(tab, [key]),
+        };
       });
     },
 
-    toggleTreeCollapse: () => {
-      const id = get().activeTabId;
-      patchTab(id, tab => {
-        if (!tab.result?.ok) return tab;
-        if (tab.collapsed.size > 0) return { ...tab, collapsed: new Set<string>() };
-        const collapsed = collectFirstLevelContainerPaths(tab.result.data);
-        if (collapsed.size === 0) return tab;
-        const touched = new Set(tab.touched);
-        for (const key of collapsed) touched.add(key);
-        return { ...tab, collapsed, touched };
+    applyTreeFoldStep: ({ isExpanding, keys }) => {
+      if (!keys.length) return;
+      patchTab(get().activeTabId, tab => {
+        const collapsed = new Set(tab.collapsed);
+        for (const key of keys) {
+          if (isExpanding) collapsed.delete(key);
+          else collapsed.add(key);
+        }
+        return {
+          ...tab,
+          collapsed,
+          isExpandingTree: isExpanding && collapsed.size > 0,
+          touched: markTouched(tab, keys),
+        };
       });
     },
   };
