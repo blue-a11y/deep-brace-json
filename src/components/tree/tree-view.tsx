@@ -256,7 +256,7 @@ export const TreeView = () => {
             </PaneAction>
             <PaneAction
               shortcut="toggleWrap"
-              label={shouldWrap ? '换行已开' : '换行已关'}
+              label="换行"
               className="tree-wrap-toggle"
               aria-label={shouldWrap ? '自动换行已开启，点击关闭' : '自动换行已关闭，点击开启'}
               aria-pressed={shouldWrap}
